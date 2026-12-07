@@ -3,10 +3,76 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
 
 from src.huiji_rag.models import SourceInventory
+
+
+_LOG = logging.getLogger(__name__)
+_SNAPSHOT_NAME = re.compile(r"res1999_([0-9]{10})|incremental-([0-9]{8})")
+_REVISION_FILES = ("wikitext.jsonl", "data_pages.jsonl")
+_SNAPSHOT_FILES = (*_REVISION_FILES, "resources_manifest.jsonl")
+
+
+def resolve_raw_snapshot(path: str | Path) -> Path:
+    """Use a pinned snapshot or select the newest published snapshot in a parent directory."""
+    root = Path(path).resolve()
+    if all((root / name).is_file() for name in _REVISION_FILES):
+        return root
+    if not root.is_dir():
+        raise FileNotFoundError(f"采集目录不存在：{root}")
+
+    candidates = []
+    for folder in root.iterdir():
+        match = _SNAPSHOT_NAME.fullmatch(folder.name)
+        if not match or not folder.is_dir():
+            continue
+        stamp = match[1] or (match[2] + "00")
+        try:
+            timestamp = datetime.strptime(stamp, "%Y%m%d%H")
+        except ValueError:
+            _LOG.warning("跳过日期无效的快照目录 %s", folder)
+            continue
+        candidates.append((timestamp, bool(match[1]), folder))
+
+    for _, published_name, folder in sorted(candidates, reverse=True):
+        problem = _snapshot_problem(folder, require_run_report=not published_name)
+        if problem is None:
+            return folder.resolve()
+        _LOG.warning("跳过快照 %s，%s", folder, problem)
+
+    legacy = root / "res1999"
+    if _snapshot_problem(legacy) is None:
+        return legacy.resolve()
+    raise FileNotFoundError(f"采集目录下没有可用的完整快照：{root}")
+
+
+def _snapshot_problem(folder: Path, *, require_run_report: bool = False) -> str | None:
+    for name in _SNAPSHOT_FILES:
+        file = folder / name
+        if not file.is_file() or file.stat().st_size == 0:
+            return f"{name} 缺失或为空"
+
+    for name, key, expected in (
+        ("incremental_report.json", "status", "completed"),
+        ("integrity_report.json", "ok", True),
+    ):
+        report = folder / name
+        if not report.is_file():
+            if name == "incremental_report.json" and require_run_report:
+                return "缺少增量完成报告"
+            continue
+        try:
+            data = json.loads(report.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return f"{name} 无法读取"
+        if not isinstance(data, dict) or type(data.get(key)) is not type(expected) or data[key] != expected:
+            return f"{name} 未确认采集成功"
+    return None
 
 
 def iter_jsonl(path: str | Path) -> Iterator[dict[str, Any]]:
