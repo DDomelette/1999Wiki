@@ -14,7 +14,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.huiji_rag.text import clean_huiji_text
+from src.huiji_rag.text import clean_huiji_text, split_wikitext_top_level
 from src.huiji_rag.normalizer import expected_voice_filename
 from src.huiji_rag.source import resolve_raw_snapshot
 
@@ -26,6 +26,7 @@ KEY_MAP = "模块:Util/KeyMap"
 STATUSES = "Data:Skill eff desc.json"
 BUFF_TYPES = "Data:Skill buff desc.json"
 EXTRA = "Data:CharExtraInfo.json"
+EXTRA_MODULE = "模块:Character/Extrainfo"
 BATTLE_TAGS = "Data:Character battle tag.json"
 ATTRIBUTES = "Data:Character attribute.json"
 POOLS = "Data:Summon pool.json"
@@ -42,8 +43,15 @@ ABILITY_PAGE = "卡珊德拉/能力"
 WEAPONS = "Data:Fight eziozhuangbei.json"
 WEAPON_ICONS = "Data:Fight eziozhuangbei icon.json"
 ABILITIES = "Data:Hero3124 skill talent.json"
-WIKI_SHARED = {"模板:角色数据", MODULE, KEY_MAP, "模块:Version", OVERWRITE, ASSASSINS_MODULE, WEAPON_PAGE, ABILITY_PAGE}
+WIKI_SHARED = {
+    "模板:角色数据", MODULE, EXTRA_MODULE, KEY_MAP, "模块:Version", OVERWRITE, ASSASSINS_MODULE, WEAPON_PAGE, ABILITY_PAGE,
+}
 MANIFEST = "resources_manifest.jsonl"
+SKILL_TYPE_NAMES = {
+    1: "攻击", 2: "攻击", 3: "减益", 4: "增益", 5: "反制", 6: "治疗",
+    9: "吟诵", 11: "特殊咒语", 13: "临场应变", 14: "交感能量",
+}
+SPECIAL_CARD_TYPES = {2240001: "即兴咒语", 6270005: "薪血"}
 VOICE_FIELDS = {
     "简中": "content", "英": "encontent", "繁中": "twcontent", "日": "jpcontent",
     "韩": "kocontent", "德": "decontent", "法": "frcontent", "泰": "thaicontent",
@@ -55,6 +63,15 @@ SKILL_TEMPLATE = re.compile(r"\{\{\s*sk\s*\|\s*([^|{}\n]+?)(?:\|([^|{}\n]+))?\s*
 CHARACTER_TEMPLATE = re.compile(r"\{\{\s*char\s*\|\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILEPATH_TEMPLATE = re.compile(r"\{\{\s*filepath\s*:\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILE_LINK = r"\[\[File:([^|\]]+)(?:\|([^\]]*))?\]\]"
+WIKI_TEMPLATE_BRACES = re.compile(r"\{\{|\}\}")
+LUA_EXTRA_TOKEN = re.compile(
+    r"(?P<comment>--(?:\[(?P<comment_pad>=*)\[.*?\](?P=comment_pad)\]|[^\r\n]*))"
+    r"""|\[\s*(?:'(?P<single_key>[^']+)'|"(?P<double_key>[^"]+)"|(?P<number_key>\d+))\s*\]\s*="""
+    r"|\[(?P<string_pad>=*)\[(?P<long_string>.*?)\](?P=string_pad)\]"
+    r"""|(?P<quoted>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
+    r"|(?P<integer>[+-]?\d+)(?![\w.])|\S",
+    re.S,
+)
 MAIN_STATS = (("hp", "生命"), ("atk", "攻击"), ("def", "现实防御"), ("mdef", "精神防御"))
 EXTRA_STATS = (
     ("cri", "暴击率"), ("recri", "抗暴率"), ("cri_dmg", "暴击创伤"), ("cri_def", "暴击防御"),
@@ -226,6 +243,10 @@ def asset(filename, role, label, **details):
     return {"filename": filename, "role": role, "label": label, **details}
 
 
+def badge_label(label, type_name):
+    return f"{label}（{type_name}）" if type_name else label
+
+
 def fields(value, delimiter="|"):
     return [part.strip() for part in str(value or "").split(delimiter) if part.strip()]
 
@@ -248,24 +269,73 @@ def plain(value):
     return clean_huiji_text(text)
 
 
+def wiki_template_end(text, start):
+    depth = 0
+    for token in WIKI_TEMPLATE_BRACES.finditer(text, start):
+        depth += 1 if token[0] == "{{" else -1
+        if depth == 0:
+            return token.end()
+    return None
+
+
+def named_wiki_params(body, separator):
+    params = {}
+    current_key = None
+    for part in split_wikitext_top_level(body, separator):
+        key, assignment, value = part.partition("=")
+        if assignment and key.strip() and "\n" not in key:
+            current_key = key.strip()
+            params[current_key] = value
+        elif current_key is not None:
+            params[current_key] += separator + part
+    return {key: value.strip() for key, value in params.items()}
+
+
 def wiki_params(content, name):
     """Read the outer 角色数据 call and retain prose following the template."""
     text = content.strip()
-    if not re.match(r"^\{\{角色数据\s*(?:\n|\|)", text):
+    opening = re.match(r"^\{\{角色数据\s*(?=\n|\|)", text)
+    if opening is None:
         raise ValueError(f"{name} 的普通页不符合脚本识别的角色数据模板格式")
-    depth = 0
-    for token in re.finditer(r"\{\{|\}\}", text):
-        depth += 1 if token[0] == "{{" else -1
-        if depth == 0:
-            body = text[:token.start()]
-            appendix = text[token.end():].strip()
-            break
-    else:
+    end = wiki_template_end(text, 0)
+    if end is None:
         raise ValueError(f"{name} 的角色数据模板未闭合")
-    return {
-        key.strip(): value.strip() for key, value in
-        re.findall(r"^\|([^=\n]+)=(.*?)(?=^\|[^=\n]+=|\Z)", body.replace("{{角色数据|", "{{角色数据\n|", 1), re.M | re.S)
-    }, appendix
+    body = text[opening.end():end - 2]
+    if body.startswith("|"):
+        body = "\n" + body
+    return named_wiki_params(body, "\n|"), text[end:].strip()
+
+
+def character_extra_fields(lua, name):
+    """Read literal values from one entry in the static Extrainfo Lua table."""
+    result = {}
+    depth = 0
+    in_character = False
+    key = None
+    for token in LUA_EXTRA_TOKEN.finditer(lua):
+        if token["comment"] is not None:
+            continue
+        field = token["single_key"] or token["double_key"] or token["number_key"]
+        if field is not None:
+            key = field
+            continue
+        if token[0] == "{":
+            if depth == 1:
+                in_character = key == name
+            depth += 1
+        elif token[0] == "}":
+            depth -= 1
+            if in_character and depth == 1:
+                return result
+        elif in_character and depth == 2 and key is not None:
+            if token["long_string"] is not None:
+                result[key] = token["long_string"]
+            elif token["quoted"] is not None:
+                result[key] = re.sub(r"""\\(['"\\])""", r"\1", token["quoted"][1:-1])
+            elif token["integer"] is not None:
+                result[key] = int(token["integer"])
+        key = None
+    return result
 
 
 class CharacterDocument:
@@ -285,6 +355,9 @@ class CharacterDocument:
         self.statuses = snapshot.record(STATUSES) or {}
         self.buff_types = snapshot.record(BUFF_TYPES) or {}
         self.extra = (snapshot.record(EXTRA) or {}).get(self.name, {})
+        self.wiki_extra = character_extra_fields(
+            snapshot.record(EXTRA_MODULE, wiki=True, report_missing=False) or "", self.name,
+        )
         self.skill_sets = {}
         if self.role.get("fight_device"):
             overwrite = snapshot.record(OVERWRITE, wiki=True) or ""
@@ -297,6 +370,11 @@ class CharacterDocument:
 
     def param_ref(self, name):
         return self.src.ref(self.name, f"参数.{name}")
+
+    def extra_field(self, key):
+        if (value := self.wiki_extra.get(key)) is not None and str(value).strip():
+            return value, self.src.ref(EXTRA_MODULE, f'[{json.dumps(self.name, ensure_ascii=False)}]["{key}"]')
+        return self.extra.get(key), self.src.ref(EXTRA, f"$.{self.name}.{key}")
 
     def with_media(self, item, assets, *, media_type="image"):
         site = self.src.sources[self.title]["site"]
@@ -542,11 +620,12 @@ class CharacterDocument:
                 self.src.ref(effect_ref["source"], effect_ref["path"].removesuffix(".desc") + ".fightCardFootnote"),
             ))
         energy_key = f"energy{skill['id']}"
-        if label == "神秘术" and (energy := re.fullmatch(r"(\d+)#(\d+)#(\d+)", self.extra.get(energy_key) or "")):
-            cost, gained, energy_type = energy.groups()
-            children.append(entry("术具消耗与获得", f"消耗 {cost} · 获得 {gained}",
-                                  refs=[self.src.ref(EXTRA, f"$.{self.name}.{energy_key}")],
-                                  cost=int(cost), gained=int(gained), energy_type=int(energy_type)))
+        if label == "神秘术":
+            energy_value, energy_ref = self.extra_field(energy_key)
+            if energy := re.fullmatch(r"(\d+)#(\d+)#(\d+)", str(energy_value or "")):
+                cost, gained, energy_type = energy.groups()
+                children.append(entry("术具消耗与获得", f"消耗 {cost} · 获得 {gained}", refs=[energy_ref],
+                                      cost=int(cost), gained=int(gained), energy_type=int(energy_type)))
         item = entry(
             skill["name"], refs=[*link_refs, skill_ref], children=children, kind="skill_variant",
             skill_name=skill["name"], skill_id=skill["id"], effect_id=skill["skillEffect"],
@@ -554,18 +633,48 @@ class CharacterDocument:
         )
         if label != "神秘术" or not effect:
             return item
-        item["data"].update(icon_id=skill.get("icon") or skill["id"], show_tag=effect.get("showTag"),
-                            is_ultimate=effect.get("isBigSkill") == 1,
-                            **({"choice_ids": [int(i) for i in fields(skill["fight_card_choice"], "#") if i.isdecimal()]}
-                               if skill.get("fight_card_choice") else {}))
-        images = self.skill_stars(item["data"]["rank"])
+        data = item["data"]
+        show_tag = effect.get("showTag")
+        effect_tag = effect.get("effectTag")
+        is_ultimate = effect.get("isBigSkill") == 1
+        card_type = SPECIAL_CARD_TYPES.get(skill["id"])
+        if not card_type and not (is_ultimate and data["rank"] == 0):
+            card_type = SKILL_TYPE_NAMES.get(show_tag)
+        # The effect panel uses the Special badge for tag 8. Keep the source value separately.
+        effect_badge_tag = 11 if effect_tag == 8 else effect_tag
+        effect_type = SKILL_TYPE_NAMES.get(effect_badge_tag)
+        data.update(
+            icon_id=skill.get("icon") or skill["id"], show_tag=show_tag, effect_tag=effect_tag,
+            card_type=card_type, effect_type=effect_type, is_ultimate=is_ultimate,
+            **({"choice_ids": [int(i) for i in fields(skill["fight_card_choice"], "#") if i.isdecimal()]}
+               if skill.get("fight_card_choice") else {}),
+        )
+        effect_path = effect_ref["path"].removesuffix(".desc")
+        item["source_refs"].extend(
+            self.src.ref(effect_ref["source"], f"{effect_path}.{key}")
+            for key in ("showTag", "effectTag") if key in effect
+        )
+        qte_cost, qte_cost_ref = self.extra_field(f"qteSkCost{skill['id']}")
+        qte_first_ability, qte_ability_ref = self.extra_field("qteSkAbility")
+        if isinstance(qte_cost, int):
+            data.update(qte_label="洞知咒语", qte_kind="incantation", qte_base_point_cost=qte_cost)
+            item["source_refs"].append(qte_cost_ref)
+            item["entries"].append(entry("基础消耗", f"洞知点 × {qte_cost}", refs=[qte_cost_ref]))
+        elif isinstance(qte_first_ability, int):
+            # The Wiki uses a difference of 1 or 10 to identify the second ability.
+            difference = skill["id"] - qte_first_ability
+            if difference in (0, 1, 10):
+                ability_index = 1 if difference == 0 else 2
+                data.update(qte_label=f"洞知能力{'Ⅰ' if ability_index == 1 else 'Ⅱ'}",
+                            qte_kind="ability", qte_ability_index=ability_index)
+                item["source_refs"].extend([qte_ability_ref, self.src.ref(MODULE, "generateSkillText")])
+        images = self.skill_stars(data["rank"])
         if flavor:
             images.insert(0, asset("tips_icon_001.png", "flavor_marker", "文案标记"))
-        effect_tag = effect.get("effectTag") or 0
-        if effect_tag:
-            images.append(asset(f"Attribute_{11 if effect_tag == 8 else effect_tag}.png",
-                                "effect_badge", "效果类型标识"))
-        if item["data"]["is_ultimate"]:
+        if effect_badge_tag:
+            images.append(asset(f"Attribute_{effect_badge_tag}.png", "effect_badge",
+                                badge_label("效果类型标识", effect_type)))
+        if is_ultimate:
             images.append(asset(f"herorare_{self.role['rare']}.png", "rarity", "稀有度标识"))
         return self.with_media(item, images)
 
@@ -582,23 +691,24 @@ class CharacterDocument:
         data = variant["data"]
         if not data.get("icon_id"):
             return []
+        type_label = badge_label("卡面类型标识", data.get("card_type"))
         if data["skill_id"] == 2240001:
             return [asset("card_asfd.png", "card_frame", "即兴咒语卡框"),
                     asset("Skill-760081.png", "card_art", "即兴咒语卡面"),
-                    asset("Attribute_asfd.png", "type_badge", "即兴咒语类型标识")]
+                    asset("Attribute_asfd.png", "type_badge", type_label)]
         if data["skill_id"] == 6270005:
             return [asset("blood_card.png", "card_frame", "薪血卡框"),
                     asset(f"Skill-{data['icon_id']}.png", "card_art", "薪血卡面"),
-                    asset("Blood_tex2.png", "type_badge", "薪血类型标识")]
+                    asset("Blood_tex2.png", "type_badge", type_label)]
         icon = asset(f"Skill-{data['icon_id']}.png", "card_art", "神秘术卡面")
         if data["is_ultimate"] and data["rank"] == 0:
             return [asset("card_dz.png", "card_frame", "至终的仪式卡框"), icon,
                     asset("qm.png", "card_decoration", "至终的仪式装饰")]
-        rank = data["rank"] or 3
+        rank = data["rank"]
         return [
             asset(f"card00{rank}.png", "card_frame", "神秘术卡框"), icon,
             asset("Attribute_black.png", "type_backplate", "类型底板"),
-            asset(f"Attribute_{data['show_tag']}.png", "type_badge", "类型标识"),
+            asset(f"Attribute_{data['show_tag']}.png", "type_badge", type_label),
             *self.skill_stars(rank),
         ]
 
@@ -621,7 +731,9 @@ class CharacterDocument:
         if ultimate:
             group["data"]["category"] = "至终的仪式"
         for row in rows:
-            if ultimate or row["data"].get("is_ultimate"):
+            if qte_label := row["data"].get("qte_label"):
+                row["title"] = qte_label
+            elif ultimate or row["data"].get("is_ultimate"):
                 row["title"] = "至终的仪式"
             elif rank := row["data"].get("rank"):
                 row["title"] = f"{rank} 星"
@@ -669,6 +781,82 @@ class CharacterDocument:
         ref = self.param_ref(key)
         return [card for code in fields(self.params.get(key), "/") if (card := self.skill_group(code, ref))]
 
+    def device_card_group(self, device, extra_cards):
+        energy_cards = {"powerSkill": [], "specialPowerSkill": []}
+        by_skill_id = {}
+        for key, cards in energy_cards.items():
+            ref = self.char_ref(f"$.fight_device.{key}")
+            for code in fields(device.get(key)):
+                identifier, _, quantity = code.partition("#")
+                if not identifier.isdecimal() or not quantity.isdecimal():
+                    self.src.issue(ref["source"], ref["path"], f"未识别的术具引用 {code}")
+                    continue
+                if not (card := self.skill_group(identifier, ref)):
+                    continue
+                card["text"] = f"配置张数 {int(quantity)}"
+                card["data"]["quantity"] = int(quantity)
+                if key == "powerSkill":
+                    element, level = int(identifier[-2]), int(identifier[-1])
+                    self.with_media(card, [asset(f"character_device_{3 if element == 6 else element}_{level}.png",
+                                                "device_energy_icon", "交感能量图标")])
+                cards.append(card)
+                by_skill_id[int(identifier)] = card
+
+        other_cards = []
+        for card in extra_cards:
+            variants = card["entries"]
+            # Treat multi-record groups as a unit so an energy card cannot absorb other variants.
+            if len(variants) != 1 or variants[0].get("kind") != "skill_variant":
+                other_cards.append(card)
+                continue
+            variant = variants[0]
+            data = variant["data"]
+            if existing := by_skill_id.get(data["skill_id"]):
+                for target, source in ((existing, card), (existing["entries"][0], variant)):
+                    target["source_refs"].extend(
+                        ref for ref in source["source_refs"] if ref not in target["source_refs"]
+                    )
+            elif "交感能量" in (data.get("card_type"), data.get("effect_type")):
+                self.add_device_card_conditions(card, variant)
+                energy_cards["specialPowerSkill"].append(card)
+                by_skill_id[data["skill_id"]] = card
+            else:
+                other_cards.append(card)
+
+        groups = [
+            entry(title, children=energy_cards[key])
+            for key, title in (("powerSkill", "普通交感能量牌"), ("specialPowerSkill", "特殊交感能量牌"))
+            if energy_cards[key]
+        ]
+        return entry("术具相关卡牌", refs=[self.char_ref("$.fight_device")], children=groups,
+                     kind="fight_device", **device), other_cards
+
+    def add_device_card_conditions(self, card, variant):
+        effect = variant["entries"][0]
+        lines = effect["text"].splitlines()
+        if (len(lines) == 2 and lines[0].startswith("每回合结束时") and "熔炼" in lines[0]
+                and lines[1].startswith("初始处于未解锁状态")):
+            effect["data"]["paragraph_labels"] = ["熔炼规则", "使用条件"]
+
+        generators = [
+            (f"传承 · {skill['name']}", skill)
+            for skill in self.role.get("passive_skill", [])
+        ]
+        if ritual := self.role.get("skill", {}).get(str(self.role.get("exSkill"))):
+            generators.append((f"至终的仪式 · {ritual['name']}", ritual))
+        card_name = re.escape(f"【{card['title']}】")
+        pattern = re.compile(rf"[^。；;\n]*?生成\s*\d+\s*张\s*{card_name}")
+        rules = []
+        for title, skill in generators:
+            effect_id = str(skill["skillEffect"])
+            raw = self.role.get("skill_effect", {}).get(effect_id, {}).get("desc")
+            rules.extend(
+                entry(title, match.strip(), refs=[self.char_ref(f'$.skill_effect["{effect_id}"].desc')])
+                for match in pattern.findall(plain(raw))
+            )
+        if rules:
+            card["entries"].append(entry("生成条件", children=rules))
+
     def skill_variations(self):
         rows = []
         for index, code in self.skill_sets.items():
@@ -677,7 +865,11 @@ class CharacterDocument:
             ref = self.src.ref(OVERWRITE, f"Char/{self.id}.activeSkill_set_{index}")
             children = self.skill_set(code, self.role.get("exSkill"), ref, self.char_ref("$.exSkill"))
             rows.append(entry(f"SET {chr(64 + int(index))}", refs=[ref], children=children, kind="skill_set"))
-        if cards := self.additional_cards("extraCard"):
+        cards = self.additional_cards("extraCard")
+        device_group = None
+        if device := self.role.get("fight_device"):
+            device_group, cards = self.device_card_group(device, cards)
+        if cards:
             rows.append(entry("额外卡牌", refs=[self.param_ref("extraCard")], children=cards))
         if upgrade_data := self.role.get("hero_upgrade_breaklevel"):
             upgrades = {str(row["skillId"]): row["upgradeSkillId"] for row in upgrade_data.values()}
@@ -697,26 +889,8 @@ class CharacterDocument:
                 children.append(entry("额外卡牌", refs=[self.param_ref("extraCardReplace")], children=cards))
             rows.append(entry("洞悉后神秘术", refs=[ref], children=children, kind="skill_set",
                               hero_type=replacement.get("heroType")))
-        if device := self.role.get("fight_device"):
-            device_rows = []
-            for key, label in (("powerSkill", "交感能量"), ("specialPowerSkill", "特殊能量")):
-                ref = self.char_ref(f"$.fight_device.{key}")
-                for code in fields(device.get(key)):
-                    identifier, _, quantity = code.partition("#")
-                    if not identifier.isdecimal() or not quantity.isdecimal():
-                        self.src.issue(self.title, ref["path"], f"未识别的术具引用 {code}")
-                        continue
-                    card = self.skill_group(identifier, ref)
-                    if card:
-                        card["text"] = f"{label} ×{quantity}"
-                        card["data"]["quantity"] = int(quantity)
-                        if key == "powerSkill":
-                            element, level = int(identifier[-2]), int(identifier[-1])
-                            self.with_media(card, [asset(f"character_device_{3 if element == 6 else element}_{level}.png",
-                                                        "device_energy_icon", "交感能量图标")])
-                        device_rows.append(card)
-            rows.append(entry("术具", refs=[self.char_ref("$.fight_device")], children=device_rows,
-                              kind="fight_device", **device))
+        if device_group:
+            rows.append(device_group)
         return rows
 
     def special_mechanisms(self):
@@ -866,10 +1040,12 @@ class CharacterDocument:
         exchange = entry("兑换说明", plain(self.role["desc2"]), refs=[self.char_ref("$.desc2")])
         result.append(self.with_media(exchange, [asset(f"Item_hero-{self.id}.png", "exchange_icon", "兑换图标")]))
         if release_date := self.params.get("实装日期"):
-            result.append(entry("实装日期", " · ".join(filter(None, [release_date, version])),
+            version_label = f"{version}版本" if re.fullmatch(r"\d+(?:\.\d+)+", version) else version
+            result.append(entry("实装日期", " · ".join(filter(None, [release_date, version_label])),
                                 refs=[self.param_ref("实装日期"), self.src.ref("模块:Version", self.name)]))
-        note = self.text_entry("战斗定位", self.extra.get("role"), self.src.ref(EXTRA, f"$.{self.name}.role"))
-        note["text"] = f"{label_names}\n\n{note['text']}"
+        role_description, role_ref = self.extra_field("role")
+        note = self.text_entry("战斗定位", role_description, role_ref)
+        note["text"] = "\n\n".join(filter(None, (label_names, note["text"])))
         note["source_refs"][:0] = [self.char_ref("$.battleTag"), self.src.ref(BATTLE_TAGS, "$")]
         note["data"] = {"battle_tags": [
             {"id": row["id"], "name": row["tagName"], "type_id": row["typeid"]}
@@ -1035,7 +1211,6 @@ class CharacterDocument:
             return []
         rows = []
         facets_path = "$.character_destiny.facetsId"
-        extra = (self.src.record(EXTRA) or {}).get(self.name, {})
         for facet_index, identifier in enumerate(fields(info.get("facetsId"), "#"), 1):
             steps = self.lookup(self.role["character_destiny_facets"], identifier, self.title, facets_path) or []
             meta = self.lookup(self.role["character_destiny_facets_consume"], identifier, self.title, facets_path)
@@ -1045,8 +1220,9 @@ class CharacterDocument:
             meta_path = f'$.character_destiny_facets_consume["{identifier}"]'
             items = []
             tag_key = f"destinyTag{facet_index}"
-            if tag := extra.get(tag_key):
-                items.append(self.text_entry("狂想标签", tag, self.src.ref(EXTRA, f"$.{self.name}.{tag_key}")))
+            tag, tag_ref = self.extra_field(tag_key)
+            if tag:
+                items.append(self.text_entry("狂想标签", tag, tag_ref))
             for index, raw in enumerate(steps):
                 level = raw["level"]
                 path = f"{step_path}[{index}]"
@@ -1514,7 +1690,8 @@ class CharacterDocument:
         ref = self.param_ref("官设补充")
         main_article = (r"\{\{主条目\|(?P<article>[^|{}]+?)(?:\{\{!\}\}(?P<label>[^|{}]+))?"
                         r"(?:\|(?P<heading>[^|{}]+))?\}\}")
-        blocks = re.finditer(r"\{\{info\|(.*?)\}\}|" + FILE_LINK + "|" + main_article, raw, re.S)
+        official = r"(?P<official>\{\{\s*官设补充\s*\|)"
+        blocks = re.finditer(r"\{\{info\|(.*?)\}\}|" + FILE_LINK + "|" + main_article + "|" + official, raw, re.S)
 
         def add_text(fragment):
             if description := plain(fragment):
@@ -1524,9 +1701,31 @@ class CharacterDocument:
 
         cursor = 0
         for block in blocks:
+            if block.start() < cursor:
+                continue
             add_text(raw[cursor:block.start()])
             cursor = block.end()
-            if block[1] is not None:
+            if block["official"]:
+                end = wiki_template_end(raw, block.start())
+                if end is None:
+                    self.src.issue(self.name, ref["path"], "官设补充模板未闭合")
+                    add_text(raw[block.start():])
+                    cursor = len(raw)
+                    break
+                cursor = end
+                params = named_wiki_params(raw[block.end():end - 2], "|")
+                indices = sorted({int(match[1]) for key in params if (match := re.fullmatch(r"(?:标题|内容)(\d+)", key))})
+                children = [
+                    self.text_entry(plain(params.get(f"标题{index}")) or f"官设文字 {index}",
+                                    params.get(f"内容{index}"),
+                                    self.param_ref(f"官设补充.内容{index}"))
+                    for index in indices
+                ]
+                post = params.get("帖子", "")
+                url = f"https://t.bilibili.com/{post}" if post.isdecimal() else ""
+                rows.append(entry("官设补充", f"<{url}>" if url else "", refs=[ref],
+                                  children=children, kind="official_supplement", links=[url] if url else []))
+            elif block[1] is not None:
                 urls = re.findall(r"\[(https://[^\]\s]+)\]", block[1])
                 description = plain(re.sub(r"\[(https://[^\]\s]+)\]", "", block[1]))
                 text = "\n".join([description, *(f"<{url}>" for url in urls)])
@@ -1604,8 +1803,11 @@ def render_markdown(document):
     def write_entry(item, indent=0):
         margin = " " * indent
         lines.append(f"{margin}- **{item['title']}**")
-        for text_line in item["text"].splitlines():
+        paragraph_labels = item.get("data", {}).get("paragraph_labels", ())
+        for index, text_line in enumerate(item["text"].splitlines()):
             text_line = re.sub(r"(?<=[\w%】）)])\*(?=[+-]?\d)", r"\\*", text_line)
+            if index < len(paragraph_labels):
+                text_line = f"**{paragraph_labels[index]}** {text_line}"
             lines.append(f"{margin}  {text_line}" if text_line else "")
         for child in item.get("entries", []):
             write_entry(child, indent + 2)
@@ -1628,7 +1830,7 @@ def render_markdown(document):
     lines.extend(["## 来源与修订", "", f"- 角色编号 {char['id']}"])
     if snapshot := document.get("source_snapshot"):
         lines.append(f"- 采集快照 {snapshot}")
-    for title in [*char["profile_sources"], MODULE]:
+    for title in [*char["profile_sources"], MODULE, EXTRA_MODULE]:
         source = document["sources"].get(title)
         if not source:
             continue
