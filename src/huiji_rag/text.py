@@ -21,6 +21,32 @@ def compact_lines(value: str) -> str:
     return "\n".join(line for line in lines if line)
 
 
+def split_wikitext_top_level(text: str, separator: str) -> list[str]:
+    parts = []
+    start = index = link_depth = template_depth = 0
+    while index < len(text):
+        token = text[index:index + 2]
+        if token == "[[":
+            link_depth += 1
+        elif token == "]]" and link_depth:
+            link_depth -= 1
+        elif token == "{{":
+            template_depth += 1
+        elif token == "}}" and template_depth:
+            template_depth -= 1
+        elif not link_depth and not template_depth and text.startswith(separator, index):
+            parts.append(text[start:index])
+            index += len(separator)
+            start = index
+            continue
+        else:
+            index += 1
+            continue
+        index += 2
+    parts.append(text[start:])
+    return parts
+
+
 def short_summary(value: str, max_chars: int = 240) -> str:
     text = compact_lines(value)
     if len(text) <= max_chars:

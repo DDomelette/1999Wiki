@@ -1,4 +1,13 @@
-from scripts.build_huiji_character_document import CharacterDocument, render_markdown
+import pytest
+
+from scripts.build_huiji_character_document import (
+    EXTRA,
+    EXTRA_MODULE,
+    CharacterDocument,
+    character_extra_fields,
+    render_markdown,
+    wiki_params,
+)
 
 
 class Source:
@@ -16,10 +25,13 @@ class Source:
 def make_character(role):
     character = object.__new__(CharacterDocument)
     character.id = role["id"]
+    character.name = role.get("name", "诺谛卡")
     character.title = f"Data:Char/{character.id}.json"
     character.role = role
     character.statuses = {}
     character.buff_types = {}
+    character.extra = {}
+    character.wiki_extra = {}
     character.character_ids = {"洛佩拉": 3102}
     character.src = Source()
     return character
@@ -87,3 +99,191 @@ def test_markdown_keeps_formula_asterisks_visible():
         "sources": {}, "unresolved": [],
     }
     assert r"比例提升至\*27.5%，恢复比例提升至\*50%" in render_markdown(doc)
+
+
+@pytest.mark.parametrize(
+    "skill_id,rank,show_tag,effect_tag,card_type,effect_type,card_asset,effect_asset",
+    [
+        (31200161, 1, 5, 2, "反制", "攻击", "Attribute_5.png", "Attribute_2.png"),
+        (31200161, 1, 7, 8, None, "特殊咒语", "Attribute_7.png", "Attribute_11.png"),
+        (31200161, 1, 12, 101, None, None, "Attribute_12.png", "Attribute_101.png"),
+        (6270005, 0, 0, 0, "薪血", None, "Blood_tex2.png", None),
+    ],
+)
+def test_skill_type_labels_follow_each_badge(
+    skill_id, rank, show_tag, effect_tag, card_type, effect_type, card_asset, effect_asset,
+):
+    character = make_character({
+        "id": 3120,
+        "skill_effect": {"1": {"id": 1, "showTag": show_tag, "effectTag": effect_tag, "desc": "技能效果。"}},
+    })
+    character.extra = {}
+    character.with_media = lambda item, images: {**item, "media": {"images": images}}
+    skill = {"id": skill_id, "name": "神秘术", "skillRank": rank, "skillEffect": 1}
+    variant = character.ability(skill, character.char_ref("$.skill"))
+    data = variant["data"]
+    assert (data["show_tag"], data["effect_tag"]) == (show_tag, effect_tag)
+    assert (data["card_type"], data["effect_type"]) == (card_type, effect_type)
+    assert character.char_ref('$.skill_effect["1"].showTag') in variant["source_refs"]
+    assert character.char_ref('$.skill_effect["1"].effectTag') in variant["source_refs"]
+    card_badge = next(img for img in character.skill_card(variant) if img["role"] == "type_badge")
+    assert card_badge["filename"] == card_asset
+    assert card_badge["label"] == (f"卡面类型标识（{card_type}）" if card_type else "卡面类型标识")
+    effect_badges = [img for img in variant["media"]["images"] if img["role"] == "effect_badge"]
+    assert [img["filename"] for img in effect_badges] == ([effect_asset] if effect_asset else [])
+    if effect_asset:
+        assert effect_badges[0]["label"] == (f"效果类型标识（{effect_type}）" if effect_type else "效果类型标识")
+
+
+def test_extra_fields_use_current_wiki_table_with_legacy_fallback():
+    char = make_character({"id": 3066})
+    char.name = "37"
+    char.extra = {"role": "旧说明", "energy42": "0#20#1"}
+    char.wiki_extra = character_extra_fields(
+        """
+        --[=[ ['37'] = { ['qteSkAbility'] = 99 } ]=]
+        return {
+            ['他人'] = { ['qteSkAbility'] = 100 },
+            [37] = {
+                ['role'] = [=[当前说明 {{s|弱点洞穿}}]=],
+                ['SPList'] = { ['role'] = '别的值' },
+                ['qteSkCost306601511'] = 1,
+            },
+        }
+        """,
+        char.name,
+    )
+    assert char.extra_field("role") == (
+        "当前说明 {{s|弱点洞穿}}", {"source": EXTRA_MODULE, "path": '["37"]["role"]'},
+    )
+    assert char.extra_field("qteSkCost306601511")[0] == 1
+    assert char.extra_field("energy42") == ("0#20#1", {"source": EXTRA, "path": "$.37.energy42"})
+    assert "qteSkAbility" not in char.wiki_extra
+
+
+@pytest.mark.parametrize("ability_offset,point_cost", [(1, 8), (10, 1)])
+def test_qte_group_preserves_activation_labels_and_zero_rank(ability_offset, point_cost):
+    ids = (1011, 1021, 1021 + ability_offset)
+    character = make_character({
+        "id": 3159,
+        "skill": {str(i): {"id": i, "name": "洞知组", "skillRank": 0, "skillEffect": i} for i in ids},
+        "skill_effect": {str(i): {"id": i, "showTag": 1, "desc": "技能效果。"} for i in ids},
+    })
+    character.name = "佩施塔"
+    character.wiki_extra = {"qteSkCost1011": point_cost, "qteSkAbility": 1021}
+    character.with_media = lambda item, images: {**item, "media": {"images": images}}
+    group = character.skill_group("#".join(map(str, ids)), character.param_ref("extraCard"))
+    spell, first, second = group["entries"]
+    assert [r["title"] for r in group["entries"]] == ["洞知咒语", "洞知能力Ⅰ", "洞知能力Ⅱ"]
+    assert [r["data"]["skill_id"] for r in group["entries"]] == list(ids)
+    assert spell["data"]["qte_base_point_cost"] == point_cost
+    assert spell["entries"][-1]["text"] == f"洞知点 × {point_cost}"
+    assert [r["data"]["qte_ability_index"] for r in (first, second)] == [1, 2]
+    images = group["media"]["images"]
+    assert images[0]["filename"] == "card000.png"
+    assert [i["filename"] for i in images if i["role"] == "star"] == ["Xx2.png"] * 3
+
+
+def test_official_supplement_keeps_nested_content_and_outer_parameters():
+    character = make_character({"id": 3159})
+    character.name = "佩施塔"
+    character.params, character.page_appendix = wiki_params(
+        """{{角色数据
+|官设补充={{官设补充|帖子=1264473113945440260
+|标题1=一份记录
+|内容1=第一段 {{s|弱点洞穿}}
+|标题2=一则故事
+|内容2=第二段 [[人物|角色]]
+}}
+|extraCard=31590151#31590152#31590153
+}}
+附录""", character.name,
+    )
+    official, appendix = character.supplement()
+    assert character.params["extraCard"] == "31590151#31590152#31590153"
+    assert "标题1" not in character.params
+    assert official["text"] == "<https://t.bilibili.com/1264473113945440260>"
+    assert [(r["title"], r["text"]) for r in official["entries"]] == [
+        ("一份记录", "第一段 【弱点洞穿】"), ("一则故事", "第二段 角色"),
+    ]
+    assert appendix["text"] == "附录"
+
+
+def test_device_cards_merge_same_id_and_keep_other_extra_cards():
+    role = {
+        "id": 3149,
+        "name": "双生舞伶",
+        "fight_device": {"powerSkill": "31446011#2", "specialPowerSkill": "31490201#1"},
+        "skill": {},
+        "skill_effect": {},
+    }
+    for skill_id, name, tag in [
+        (31446011, "岩交感能量Ⅰ", 14),
+        (31490201, "高效转化", 14),
+        (31490211, "增幅脉冲", 14),
+        (31490301, "其他卡牌", 1),
+    ]:
+        role["skill"][str(skill_id)] = {"id": skill_id, "name": name, "skillRank": 0, "skillEffect": skill_id}
+        role["skill_effect"][str(skill_id)] = {"id": skill_id, "showTag": tag, "desc": "效果"}
+    character = make_character(role)
+    character.skill_sets = {}
+    character.params = {"extraCard": "31490201/31490211/31490301"}
+    character.with_media = lambda item, images: item
+
+    extra, device = character.skill_variations()
+    assert extra["title"] == "额外卡牌"
+    assert [card["title"] for card in extra["entries"]] == ["其他卡牌"]
+    assert device["title"] == "术具相关卡牌" and device["kind"] == "fight_device"
+    ordinary, special = device["entries"]
+    assert ordinary["title"] == "普通交感能量牌"
+    assert ordinary["entries"][0]["data"]["quantity"] == 2
+    assert special["title"] == "特殊交感能量牌"
+    assert [card["title"] for card in special["entries"]] == ["高效转化", "增幅脉冲"]
+    merged, extra_only = special["entries"]
+    sources = [character.char_ref("$.fight_device.specialPowerSkill"), character.param_ref("extraCard")]
+    assert merged["source_refs"] == sources
+    assert all(ref in merged["entries"][0]["source_refs"] for ref in sources)
+    assert merged["data"]["quantity"] == 1 and merged["text"] == "配置张数 1"
+    assert "quantity" not in extra_only["data"]
+
+
+def test_generated_energy_card_keeps_effect_and_distinguishes_conditions():
+    character = make_character({
+        "id": 3156,
+        "name": "赫多涅",
+        "fight_device": {"specialPowerSkill": ""},
+        "exSkill": 31560131,
+        "passive_skill": [{"name": "先觉", "skillEffect": 31560140}],
+        "skill": {
+            "31560182": {"id": 31560182, "name": "复燃再燃", "skillEffect": 31560182},
+            "31560131": {"id": 31560131, "name": "第十三项壮举", "skillEffect": 31560131},
+        },
+        "skill_effect": {
+            "31560182": {
+                "id": 31560182, "showTag": 14,
+                "desc": "每回合结束时，熔炼交感能量。<br>初始处于未解锁状态，解锁后使用不消耗行动点",
+            },
+            "31560140": {"desc": "进入战斗时，在咒语区生成1张{{s|复燃再燃<id:1>}}"},
+            "31560131": {"desc": "群体攻击；攻击时若咒语区未持有{{s|复燃再燃}}，则生成1张{{s|复燃再燃}}"},
+        },
+    })
+    character.skill_sets = {}
+    character.params = {"extraCard": "31560182"}
+    character.with_media = lambda item, images: item
+
+    device, = character.skill_variations()
+    card, = device["entries"][0]["entries"]
+    assert "quantity" not in card["data"]
+    variant, conditions = card["entries"]
+    effect = variant["entries"][0]
+    assert effect["data"]["paragraph_labels"] == ["熔炼规则", "使用条件"]
+    assert effect["text"].splitlines() == [
+        "每回合结束时，熔炼交感能量。", "初始处于未解锁状态，解锁后使用不消耗行动点",
+    ]
+    assert [(row["title"], row["text"]) for row in conditions["entries"]] == [
+        ("传承 · 先觉", "进入战斗时，在咒语区生成1张【复燃再燃】"),
+        ("至终的仪式 · 第十三项壮举", "攻击时若咒语区未持有【复燃再燃】，则生成1张【复燃再燃】"),
+    ]
+    assert conditions["entries"][0]["source_refs"] == [
+        character.char_ref('$.skill_effect["31560140"].desc'),
+    ]
