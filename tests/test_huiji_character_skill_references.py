@@ -5,6 +5,7 @@ from scripts.build_huiji_character_document import (
     EXTRA_MODULE,
     CharacterDocument,
     character_extra_fields,
+    file_title,
     render_markdown,
     wiki_params,
 )
@@ -207,6 +208,30 @@ def test_official_supplement_keeps_nested_content_and_outer_parameters():
         ("一份记录", "第一段 【弱点洞穿】"), ("一则故事", "第二段 角色"),
     ]
     assert appendix["text"] == "附录"
+
+
+def test_story_illustration_matches_bare_manifest_name_with_file_namespace():
+    target = file_title("L2d_static-530201_hnj_p.png")
+    assert file_title("File:L2d_static-530201_hnj_p.png") == target
+    assert file_title("文件:l2d static-530201 hnj p.png") == target
+    assert file_title("L2d_static-530201_hnj_p.webp") != target
+
+
+def test_info_supplement_keeps_nested_notes_separators_and_following_text():
+    character = make_character({"id": 3011, "name": "玛丽莲"})
+    character.params, character.page_appendix = wiki_params(
+        """{{角色数据
+|官设补充={{info|中文翻译{{cb|本站提供}}<br>第一段}}
+{{info|衣着 {{!}} Garment<br>第二段[https://t.bilibili.com/123]}}
+后记
+}}""", character.name,
+    )
+    translation, garment, after = character.supplement()
+    assert translation["text"] == "中文翻译（本站提供）\n第一段"
+    assert garment["text"] == "衣着 | Garment\n第二段\n<https://t.bilibili.com/123>"
+    assert garment["data"]["links"] == ["https://t.bilibili.com/123"]
+    assert after["text"] == "后记"
+    assert character.src.issues == []
 
 
 def test_device_cards_merge_same_id_and_keep_other_extra_cards():

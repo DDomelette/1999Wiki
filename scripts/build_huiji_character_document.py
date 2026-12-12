@@ -236,6 +236,8 @@ class Snapshot:
 def file_title(filename):
     # MediaWiki treats underscores as spaces and capitalizes a file title's first letter.
     title = unicodedata.normalize("NFC", filename).replace("_", " ").strip()
+    # A 剧情立绘 parameter can contain a full wiki title while the manifest stores a bare name.
+    title = re.sub(r"^(?:File|文件):\s*", "", title, flags=re.IGNORECASE)
     return title[:1].upper() + title[1:]
 
 
@@ -1690,8 +1692,8 @@ class CharacterDocument:
         ref = self.param_ref("官设补充")
         main_article = (r"\{\{主条目\|(?P<article>[^|{}]+?)(?:\{\{!\}\}(?P<label>[^|{}]+))?"
                         r"(?:\|(?P<heading>[^|{}]+))?\}\}")
-        official = r"(?P<official>\{\{\s*官设补充\s*\|)"
-        blocks = re.finditer(r"\{\{info\|(.*?)\}\}|" + FILE_LINK + "|" + main_article + "|" + official, raw, re.S)
+        template = r"\{\{\s*(?P<template>info|官设补充)\s*\|"
+        blocks = re.finditer(template + "|" + FILE_LINK + "|" + main_article, raw, re.S)
 
         def add_text(fragment):
             if description := plain(fragment):
@@ -1705,15 +1707,23 @@ class CharacterDocument:
                 continue
             add_text(raw[cursor:block.start()])
             cursor = block.end()
-            if block["official"]:
+            if template_name := block["template"]:
                 end = wiki_template_end(raw, block.start())
                 if end is None:
-                    self.src.issue(self.name, ref["path"], "官设补充模板未闭合")
+                    self.src.issue(self.name, ref["path"], f"{template_name}模板未闭合")
                     add_text(raw[block.start():])
                     cursor = len(raw)
                     break
                 cursor = end
-                params = named_wiki_params(raw[block.end():end - 2], "|")
+                body = raw[block.end():end - 2]
+                if template_name == "info":
+                    body = re.sub(r"\{\{cb\|([^{}]+)\}\}", r"（\1）", body)
+                    urls = re.findall(r"\[(https://[^\]\s]+)\]", body)
+                    description = plain(re.sub(r"\[(https://[^\]\s]+)\]", "", body))
+                    text = "\n".join([description, *(f"<{url}>" for url in urls)])
+                    rows.append(entry("官设文字", text, refs=[ref], links=urls))
+                    continue
+                params = named_wiki_params(body, "|")
                 indices = sorted({int(match[1]) for key in params if (match := re.fullmatch(r"(?:标题|内容)(\d+)", key))})
                 children = [
                     self.text_entry(plain(params.get(f"标题{index}")) or f"官设文字 {index}",
@@ -1725,11 +1735,6 @@ class CharacterDocument:
                 url = f"https://t.bilibili.com/{post}" if post.isdecimal() else ""
                 rows.append(entry("官设补充", f"<{url}>" if url else "", refs=[ref],
                                   children=children, kind="official_supplement", links=[url] if url else []))
-            elif block[1] is not None:
-                urls = re.findall(r"\[(https://[^\]\s]+)\]", block[1])
-                description = plain(re.sub(r"\[(https://[^\]\s]+)\]", "", block[1]))
-                text = "\n".join([description, *(f"<{url}>" for url in urls)])
-                rows.append(entry("官设文字", text, refs=[ref], links=urls))
             elif block["article"]:
                 article = block["article"].strip()
                 page, _, fragment = article.partition("#")
