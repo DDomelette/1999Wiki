@@ -1,0 +1,315 @@
+"""Build and check a complete, indexed set of Huiji dossiers in an empty directory."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import platform
+import re
+import subprocess
+from collections import Counter
+from datetime import date
+from pathlib import Path
+
+from scripts.audit_huiji_character_documents import audit, render_report
+from scripts.build_huiji_character_document import (
+    CHAR_MAP, DOCUMENT_SCHEMA, EXTRA_MODULE, MANIFEST, Snapshot, fields, render_markdown,
+)
+from src.huiji_rag.source import resolve_raw_snapshot
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
+           "scripts/build_huiji_character_corpus.py", "src/huiji_rag/text.py")
+INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
+def resolve_path(value, path):
+    """Resolve the subset of JSONPath used by the character generator, requiring a unique match."""
+    if not path.startswith("$"):
+        raise ValueError(path)
+    pos = 1
+    while pos < len(path):
+        if match := re.match(r"\.([^.\[]+)", path[pos:]):
+            value = value[match[1]]
+            pos += match.end()
+        elif match := re.match(r"\[\?\(@\.(\w+)==(\d+)\)\]", path[pos:]):
+            value, = [row for row in value if str(row.get(match[1])) == match[2]]
+            pos += match.end()
+        elif path[pos] == "[":
+            key, end = json.JSONDecoder().raw_decode(path, pos + 1)
+            if path[end] != "]":
+                raise ValueError(path)
+            value = value[key]
+            pos = end + 1
+        else:
+            raise ValueError(path)
+    return value
+
+
+def references(value):
+    if isinstance(value, list):
+        for child in value:
+            yield from references(child)
+    elif isinstance(value, dict):
+        if "source" in value and "path" in value:
+            yield value
+        else:
+            for child in value.values():
+                yield from references(child)
+
+
+def check_reference(character, ref):
+    title, path = ref["source"], ref["path"]
+    source = character.src.sources[title]
+    filename = source["file"]
+    if filename == MANIFEST:
+        if path != "$.url" or not source["url"]:
+            raise ValueError("媒体地址缺失")
+        return "media_refs"
+    content = character.src.cache[filename, title]
+    if filename == "data_pages.jsonl":
+        resolve_path(content, path)
+        return "data_refs"
+    if title == character.name and path.startswith("参数."):
+        character.params[path.split(".")[1]]
+        return "wiki_parameters"
+    if title == EXTRA_MODULE:
+        name, key = re.findall(r'\["(.*?)"\]', path)
+        if name != character.name or key not in character.wiki_extra:
+            raise ValueError(path)
+        return "wiki_extra"
+    if title == "模块:Version" and f"'{path}'" not in content:
+        raise ValueError(path)
+    return "wiki_sources"
+
+
+def validate(character, doc, md, nodes, summary):
+    role, identity = character.role, doc["character"]
+    counts = Counter()
+    if (summary["mechanism_gaps"] or re.search(r"\{\{|\}\}|\[\[|\]\]|\ufffd|\x00", md)
+            or identity["id"] != summary["id"] or identity["name"] != summary["name"]):
+        raise ValueError(f"{character.name} 机制、身份或正文检查失败 {summary['mechanism_gaps']}")
+    for key in ("character", "sections", "voice_records", "pending_skill_definitions"):
+        for ref in references(doc[key]):
+            try:
+                counts[check_reference(character, ref)] += 1
+            except (KeyError, IndexError, TypeError, ValueError) as exc:
+                raise ValueError(f"{character.name} 来源路径无效 {ref}") from exc
+    if identity["original_character_id"] != (role.get("oriHeroId") or None):
+        raise ValueError(f"{character.name} 原始角色关系不符")
+    if not all(identity[key] is not None for key in ("rarity", "afflatus_id", "damage_type_id", "character_type_id")):
+        raise ValueError(f"{character.name} 基础属性缺失")
+    records = doc["voice_records"]
+    if [x["raw"] for x in records] != (role.get("character_voice") or []):
+        raise ValueError(f"{character.name} 语音原始记录不一致")
+    counts["voice_records"] = len(records)
+    expected_voices = [i for i, r in enumerate(records) if re.sub(r"#[0-9.]+\|?", "", r["raw"].get("content") or "")]
+    displayed = []
+    variants = {}
+    for node in nodes:
+        kind, data = node.get("kind"), node.get("data", {})
+        if kind == "voice":
+            counts["voice_entries"] += 1
+            displayed.extend(data["record_indices"])
+            if not data["transcripts"].get("简中"):
+                raise ValueError(f"{character.name} 简中语音为空 {node['title']}")
+        elif "step_id" in data:
+            step = resolve_path(role, node["source_refs"][0]["path"])
+            if step.get("content") and not node["text"]:
+                raise ValueError(f"{character.name} 荒原对白为空 {data['step_id']}")
+        elif kind == "skill_variant":
+            variants[data["skill_id"]] = node
+            if "bindings" in data:
+                counts["added_definitions"] += 1
+                if data["resolution_status"] == "unverified":
+                    counts["unverified_definitions"] += 1
+        elif kind == "status_reference":
+            counts["ambiguous_status_refs"] += 1
+        for group in node.get("media", {}).values():
+            for item in group:
+                if doc["sources"][item["source_ref"]["source"]]["url"] != item["url"]:
+                    raise ValueError(f"{character.name} 媒体源不符")
+    if sorted(displayed) != expected_voices:
+        raise ValueError(f"{character.name} 语音合并丢失关联")
+    for kind in ("euphoria_effect", "reshape_effect"):
+        links = [p for n in nodes if n.get("kind") == kind for p in n["data"]["skill_replacements"]]
+        targets = {p["to_skill_id"] for p in links}
+        counts[kind + "_links"] += len(links)
+        for skill_id in targets:
+            node = variants[skill_id]
+            effect = node["entries"][0]
+            if not effect["text"] or effect["data"]["effect_id"] != node["data"]["effect_id"]:
+                raise ValueError(f"{character.name} 替换目标效果缺失 {skill_id}")
+    covered = variants.keys() | {p["skill_id"] for p in doc["pending_skill_definitions"]}
+    for code in fields(role.get("activeSkill")):
+        for token in re.split("[#,]", code.partition("#")[2]):
+            if token.isdecimal() and int(token) and int(token) not in covered:
+                raise ValueError(f"{character.name} 基础技能引用遗漏 {token}")
+    counts["field_refs"] = sum(len(n["source_refs"]) for n in nodes)
+    counts["online"] = int(identity["is_online"])
+    counts["documents"] = 1
+    return counts
+
+
+def inventory(snapshot, inputs):
+    records = {}
+    for (filename, title), info in snapshot.offsets.items():
+        if filename != "data_pages.jsonl" or not re.fullmatch(r"Data:Char/\d+.json", title):
+            continue
+        row = snapshot.record(title)
+        records[title] = {"line": info["line"], "revision": info["revision"], "sha256": info["digest"],
+                          **{key: row.get(key) for key in ("id", "name", "isOnline")}}
+    roster = snapshot.record(CHAR_MAP)["id"]
+    expected = {f"Data:Char/{i}.json" for i in roster}
+    return {"snapshot": snapshot.root.name, "inputs": inputs, "roster": roster, "records": records,
+            "outside_roster": [{"source": t, **r} for t, r in records.items() if t not in expected]}
+
+
+def provenance():
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
+
+    return {"branch": git("branch", "--show-current"), "commit": git("rev-parse", "HEAD"),
+            "dirty": bool(git("status", "--porcelain", "--", *SCRIPTS)),
+            "script_hashes": {name: digest(ROOT / name)["sha256"] for name in SCRIPTS},
+            "python_version": platform.python_version(), "selection": "Data:Char/map.json, excluding placeholders"}
+
+
+def build(root, out, build_name, build_date):
+    if out.exists() and any(out.iterdir()):
+        raise ValueError(f"请使用空目录，当前目录已有文件 {out}")
+    for folder in ("documents/characters", "entities/characters", "audit"):
+        (out / folder).mkdir(parents=True, exist_ok=True)
+    counts, documents, pending, missing_dates = Counter(), [], [], []
+    targets = {"euphoria_effect": set(), "reshape_effect": set()}
+    inputs = {name: digest(root / name) for name in INPUTS if (root / name).is_file()}
+    generator = provenance()
+    snapshot = Snapshot(root, name=None)
+
+    def save(character, doc, md, nodes, summary):
+        checked = validate(character, doc, md, nodes, summary)
+        counts.update(checked)
+        for n in nodes:
+            if n.get("kind") in targets:
+                targets[n["kind"]].update(p["to_skill_id"] for p in n["data"]["skill_replacements"])
+        identity = doc["character"]
+        if not identity["release_date"]:
+            missing_dates.append(character.id)
+        stem = f"{character.id}-{character.name}"
+        entity = f"entities/characters/{stem}.json"
+        markdown = f"documents/characters/{stem}.md"
+        write_json(out / entity, doc)
+        (out / markdown).write_text(md, encoding="utf-8", newline="\n")
+        decoded = json.loads((out / entity).read_text(encoding="utf-8"))
+        if decoded != doc or render_markdown(decoded) != (out / markdown).read_text(encoding="utf-8"):
+            raise ValueError(f"{stem} 写入后复核失败")
+        media, other, files = Counter(), summary["other_issues"], []
+        for issue in doc["unresolved"]:
+            if issue["source"] == MANIFEST:
+                kind = "audio" if issue["path"].lower().endswith(".mp3") else "image"
+                media[kind] += 1
+                if kind == "image":
+                    files.append(issue["path"])
+        counts.update(media)
+        counts.update(other=len(other), with_media_issues=int(bool(media)), with_nonmedia_issues=int(bool(other)))
+        if media or other:
+            pending.append({"id": character.id, "media": dict(media), "other": other, "files": files})
+        release = next((n["text"] for n in nodes if n["title"] == "实装日期"), None)
+        if not release and identity["release_version"]:
+            release = f"版本收录 {identity['release_version']}（原页未填实装日期）"
+        documents.append({"id": character.id, "name": character.name, "is_online": summary["is_online"],
+                          "markdown": markdown, "entity": entity, "release": release, "rarity": identity["rarity"],
+                          "media_pending": sum(media.values()), "other_pending": len(other),
+                          "data_revision": doc["sources"][character.title]["revision"],
+                          "wiki_revision": doc["sources"][character.name]["revision"]})
+        if len(documents) % 25 == 0:
+            print(f"已校验 {len(documents)} 份档案", flush=True)
+
+    report = audit(root, on_document=save, snapshot=snapshot)
+    placeholders = [r["id"] for r in report["roles"] if r["status"] == "placeholder"]
+    if not documents or len(documents) + len(placeholders) != len(report["roles"]):
+        raise ValueError("角色索引与生成数量不符")
+    for key, ids in targets.items():
+        counts[key + "_targets"] = len(ids)
+    documents.sort(key=lambda row: row["id"])
+    manifest = {"schema": "corpus-v2-character-build/v2", "build": build_name, "source_snapshot": root.name,
+                "date": build_date, "scope": "characters", "document_schema": DOCUMENT_SCHEMA,
+                "generator": generator, "inputs": inputs, "counts": counts, "documents": documents,
+                "excluded": {"placeholder": placeholders, "outside_index": report["unmapped_data_pages"]}}
+    verification = {"source_snapshot": root.name, "counts": counts, "placeholder_ids": placeholders,
+                    "unindexed_data_pages": report["unmapped_data_pages"], "no_release_date": missing_dates,
+                    "unmatched_markup": 0, "render_mismatch": 0, "mechanism_gaps": 0,
+                    "invalid_data_paths": 0, "pending_by_character": pending}
+    write_json(out / "audit/source-inventory.json", inventory(snapshot, inputs))
+    write_json(out / "audit/verification.json", verification)
+    write_json(out / "audit/character-mechanism-audit.json", report)
+    (out / "audit/character-mechanism-audit.md").write_text(render_report(report), encoding="utf-8", newline="\n")
+    write_index(out, manifest, verification)
+    manifest["artifacts"] = {p.relative_to(out).as_posix(): digest(p) for p in sorted(out.rglob("*")) if p.is_file()}
+    write_json(out / "manifest.json", manifest)
+    print(dict(counts))
+
+
+def write_index(out, manifest, verification):
+    c = manifest["counts"]
+    header = f"灰机快照 `{manifest['source_snapshot']}` · `{manifest['build']}` · {manifest['date']}"
+    index = ["# 角色档案 · 全量目录", "", header, "",
+             f"共 {c['documents']} 份档案，其中实装标记为 1 的有 {c['online']} 份。按原始编号排序。", "",
+             "[核对记录](audit/review.md) · [战斗标签与角色](audit/character-mechanism-audit.md) · [构建清单](manifest.json)", "",
+             "有替换记录的角色可查阅「技能版本补充」。待核对配置的启用条件尚未确认。"
+             "JSON 保留全部语音和关联，正文合并相同标题与简中台词。", "",
+             "| 编号 | 角色档案 | 星级 | 实装日期与版本 | 原始字段与来源 |", "| ---: | --- | ---: | --- | --- |"]
+    names = {}
+    for row in manifest["documents"]:
+        names[row["id"]] = row["name"]
+        index.append(f"| {row['id']} | [{row['name']}]({row['markdown']}) | {row['rarity']} 星 | "
+                     f"{row['release'] or '原页未填'} | [JSON]({row['entity']}) |")
+    review = ["# 角色档案核对记录", "", header, "", "[返回全量目录](../README.md) · [逐人核对数据](verification.json)", "",
+              f"本批 {c['documents']} 对文件经回读、重新渲染和角色索引核对。跳过占位编号 "
+              f"{'、'.join(map(str, verification['placeholder_ids']))}。另有 {len(verification['unindexed_data_pages'])} "
+              "个数字编号页未进入角色索引，见[源数据清单](source-inventory.json)。", "",
+              f"- 逐项解析 {c['data_refs']:,} 处 JSON 数据路径，检查 Wiki 外层参数和角色补充字段。"
+              "模块中的函数名保留为来源说明，未执行 Lua。",
+              f"- 狂想和流变分别涉及 {c['euphoria_effect_targets']:,} 和 {c['reshape_effect_targets']} 个去重替换目标，"
+              f"均有技能和效果。补充技能定义 {c['added_definitions']:,} 条，其中 {c['unverified_definitions']} 条尚未确认启用条件。",
+              f"- {c['ambiguous_status_refs']} 处同名状态保留候选定义，未强行选取。",
+              f"- 语音原始记录 {c['voice_records']:,} 条，正文展示 {c['voice_entries']:,} 条。"
+              "空白简中记录仅保留在 JSON。", "- 原页未提供实装日期的角色有" +
+              "、".join(names[i] for i in verification["no_release_date"]) + "。", "",
+              "## 来源待核对", ""]
+    for row in verification["pending_by_character"]:
+        for issue in row["other"]:
+            review.append(f"- **{names[row['id']]}** · `{issue['source']}` · `{issue['path']}` · {issue['message']}")
+    review += ["", "## 资源清单未匹配", "",
+               f"涉及 {c['with_media_issues']} 份档案的 {c['audio']:,} 条音频和 {c['image']} 条图片，"
+               "未联网检查远端可用性。", "", "| 角色 | 音频 | 图片 | 图片原引用 |", "| --- | ---: | ---: | --- |"]
+    for row in verification["pending_by_character"]:
+        if m := row["media"]:
+            review.append(f"| {names[row['id']]} | {m.get('audio', 0)} | {m.get('image', 0)} | "
+                          f"{'、'.join(row['files']) or '—'} |")
+    for path, lines in (("README.md", index), ("audit/review.md", review)):
+        (out / path).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raw-root", type=Path, required=True)
+    parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--build-name")
+    parser.add_argument("--date", type=date.fromisoformat, default=date.today())
+    args = parser.parse_args()
+    build(resolve_raw_snapshot(args.raw_root), args.output_dir, args.build_name or args.output_dir.name, args.date.isoformat())
+
+
+if __name__ == "__main__":
+    main()

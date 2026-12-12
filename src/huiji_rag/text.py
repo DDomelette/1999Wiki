@@ -5,11 +5,20 @@ import html
 import re
 
 
+# Dialogue can use literal angle brackets, including <My friend ...>. Only
+# remove known formatting tags, with attributes in HTML or game syntax.
+_FORMATTING_TAG = re.compile(
+    r"</?(?:a|b|strong|em|i|u|s|p|sup|sub|span|font|div|table|thead|tbody|tr|td|th|ul|ol|li|"
+    r"small|big|center|code|pre|ruby|rt|rp|h[1-6]|img|hr|marktop|indent|size|color|nobr|nowiki)"
+    r"(?:=[^<>]*|\s+[\w:-]+\s*=[^<>]*)?\s*/?>", re.IGNORECASE,
+)
+
+
 def clean_huiji_text(value: object) -> str:
     text = html.unescape(str(value or ""))
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"</p\s*>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<[^>]+>", "", text)
+    text = _FORMATTING_TAG.sub("", text)
     text = re.sub(r"\[\[([^|\]]+)\|([^\]]+)\]\]", r"\2", text)
     text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
     text = re.sub(r"[ \t\r\f\v]+", " ", text)

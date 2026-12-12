@@ -1,5 +1,8 @@
 import pytest
 
+from scripts.audit_huiji_character_documents import coverage_gaps
+from scripts.build_huiji_character_corpus import resolve_path
+
 from scripts.build_huiji_character_document import (
     EXTRA,
     EXTRA_MODULE,
@@ -36,6 +39,77 @@ def make_character(role):
     character.character_ids = {"洛佩拉": 3102}
     character.src = Source()
     return character
+
+
+def test_voice_records_keep_translations_and_unlocks_after_grouping():
+    char = make_character({"id": 1, "skin": [], "character_voice": [
+        {"name": "初遇", "sortId": 1, "skins": "101", "content": "<朋友。>#2|", "encontent": "<My friend.>",
+         "audio": 10, "unlockCondition": "A"},
+        {"name": "初遇", "sortId": 2, "skins": "103", "content": "<朋友。>", "encontent": "Friend!",
+         "audio": 11, "unlockCondition": "B"},
+        {"name": "待机", "sortId": 3, "skins": "", "content": "", "audio": 12},
+    ]})
+    records, groups = char.voices()
+    assert [item["raw"] for item in records] == char.role["character_voice"]
+    assert records[1]["transcripts"]["英"] == "Friend!"
+    assert records[1]["source_ref"] == char.char_ref("$.character_voice[1]")
+    assert len(groups) == 1
+    voice, = groups[0]["entries"]
+    assert voice["data"]["record_indices"] == [0, 1]
+    assert voice["text"] == "<朋友。>\n\n英语　<My friend.>"
+    doc = {"character": {"id": 1, "name": "甲", "name_en": "A", "profile_sources": []},
+           "sections": [{"title": "语音", "entries": groups}], "unresolved": [], "sources": {}}
+    assert "&lt;My friend.&gt;" in render_markdown(doc)
+
+
+def test_ambiguous_status_does_not_pick_first_definition():
+    char = make_character({"id": 1})
+    char.statuses = {"护盾": [{"id": 512, "desc": "第一种"}, {"id": 513, "desc": "第二种"}]}
+    note, = char.status_notes("{{s|护盾}}")
+    assert note["kind"] == "status_reference"
+    assert [o["status_id"] for o in note["data"]["candidates"]] == [512, 513]
+    assert "status_id" not in note["data"]
+    resolved, = char.status_notes("{{s|护盾}}", "513#700")
+    assert resolved["data"]["status_id"] == 513
+    assert resolved["source_refs"][0]["path"] == '$["护盾"][1]'
+
+
+def test_versions_preserve_multiple_levels_and_explicit_device_conditions():
+    char = make_character({"id": 1, "character_destiny_facets_consume": {"11": {"name": "分支"}},
+                           "skill": {"13": {"id": 13, "name": "术具技能", "skillEffect": 113}},
+                           "skill_effect": {"113": {"id": 113, "desc": "配置效果"}},
+                           "activeSkill": "1#10#14"})
+    pages = {"Data:Skill/12.json": {"id": 12, "name": "传承", "skillEffect": 112},
+             "Data:Effect/112.json": {"id": 112, "desc": "完整效果"}}
+    char.src.record = lambda name, **kw: pages.get(name)
+    nodes = [{"kind": "skill_variant", "data": {"skill_id": 10}}]
+    for level in (1, 2):
+        nodes.append({"kind": "euphoria_effect", "source_refs": [char.char_ref(f"$.facet[{level}].desc")],
+                      "data": {"facet_id": 11, "level": level, "fight_device": {"skill1": "13#2#1"},
+                               "skill_replacements": [{"from_skill_id": 10, "to_skill_id": 12}]}})
+    groups, pending = char.skill_versions([("euphoria", "狂想", nodes)])
+    skills = [n for g in groups for n in g["entries"]]
+    assert [n["data"]["skill_id"] for n in skills] == [12, 13]
+    assert [u["level"] for u in skills[0]["data"]["bindings"]] == [1, 2]
+    assert skills[0]["entries"][0]["text"] == "完整效果"
+    assert skills[1]["data"]["bindings"][0]["field"] == "skill1"
+    assert pending[0]["skill_id"] == 14
+
+
+def test_a_status_named_device_cannot_satisfy_the_device_check():
+    char = make_character({"id": 1, "fight_device": {"id": 42}})
+    char.params = char.skill_sets = {}
+    assert coverage_gaps(char, [{"kind": "status", "title": "术具"}], {}) == ["术具配置"]
+
+
+def test_evidence_path_must_match_an_existing_record():
+    data = {"levels": [{"level": 120}], "1": [{"styleId": 2, "name": "测"}]}
+    assert resolve_path(data, '$["1"][?(@.styleId==2)].name') == "测"
+    assert resolve_path(data, "$.levels[0].level") == 120
+    with pytest.raises(ValueError):
+        resolve_path(data, "$.levels[?(@.level==180)]")
+    with pytest.raises(KeyError):
+        resolve_path(data, "$.role")
 
 
 def test_insight_skill_selectors_keep_the_two_branches_distinct():

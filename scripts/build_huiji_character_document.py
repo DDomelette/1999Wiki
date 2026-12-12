@@ -6,8 +6,9 @@ import json
 import re
 import sys
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from copy import copy
+from datetime import date
 from html import unescape
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
@@ -20,6 +21,7 @@ from src.huiji_rag.source import resolve_raw_snapshot
 
 
 DEFAULT_CHARACTER = "槲寄生"
+DOCUMENT_SCHEMA = "huiji-character-document/v2"
 CHAR_MAP = "Data:Char/map.json"
 MODULE = "模块:Character/Infobox"
 KEY_MAP = "模块:Util/KeyMap"
@@ -400,16 +402,39 @@ class CharacterDocument:
             asset(f"{prefix}{data['icon']}.png", "item_icon", name, **details),
         ]
 
-    def status_notes(self, raw):
+    def status_notes(self, raw, status_code=None):
         notes = []
+        hints = set(fields(status_code, "#"))
         names = dict.fromkeys(m[1].strip() for m in STATUS_TEMPLATE.finditer(str(raw or "")))
         for name in names:
             row = self.statuses.get(name)
+            path = f"$[{json.dumps(name, ensure_ascii=False)}]"
+            if isinstance(row, list):
+                options = [(i, candidate) for i, candidate in enumerate(row)
+                           if isinstance(candidate, dict) and candidate.get("id") is not None]
+                matches = [(i, candidate) for i, candidate in options if str(candidate["id"]) in hints]
+                if len(options) == 1 or len(matches) == 1:
+                    index, row = (matches or options)[0]
+                    path += f"[{index}]"
+                else:
+                    candidates = [
+                        {"status_id": item["id"], "description": plain(item.get("desc")),
+                         "type": item.get("type"), "source_ref": self.src.ref(STATUSES, f"{path}[{i}]")}
+                        for i, item in options
+                    ]
+                    descriptions = {item["description"] for item in candidates}
+                    explanation = "存在同名定义，具体版本待核对。"
+                    if len(descriptions) == 1 and (common := next(iter(descriptions))):
+                        explanation = f"{common}（同名定义的说明一致，编号待核对）"
+                    notes.append(entry(name.split("<id:", 1)[0], explanation, raw_name=name,
+                                       refs=[self.src.ref(STATUSES, path)], kind="status_reference",
+                                       resolution_status="ambiguous", candidates=candidates))
+                    continue
             # Character/Buff displays an undecorated label when the named definition has no description.
             if not isinstance(row, dict) or not row.get("desc"):
                 continue
             buff_type = str(row.get("type", ""))
-            references = [self.src.ref(STATUSES, f"$[{json.dumps(name, ensure_ascii=False)}]")]
+            references = [self.src.ref(STATUSES, path)]
             if buff_type in self.buff_types:
                 references.append(self.src.ref(BUFF_TYPES, f'$["{buff_type}"]'))
             category = self.buff_types.get(buff_type)
@@ -494,8 +519,8 @@ class CharacterDocument:
             "name": skill["name"], "is_passive": number == 0, **selector_data,
         }, references
 
-    def text_entry(self, title, raw, ref, **details):
-        notes = self.status_notes(raw)
+    def text_entry(self, title, raw, ref, *, status_code=None, **details):
+        notes = self.status_notes(raw, status_code)
         children = [entry("状态说明", children=notes)] if notes else []
         references = [ref]
         skill_references = []
@@ -606,7 +631,7 @@ class CharacterDocument:
             effect = {}
         effect_entry = self.text_entry(
             f"{label}效果", effect.get("desc"), effect_ref,
-            kind="skill_effect", effect_id=skill["skillEffect"],
+            kind="skill_effect", effect_id=skill["skillEffect"], status_code=skill.get("eff_desc"),
         )
         effect_entry["source_refs"].insert(0, self.src.ref(skill_ref["source"], f'{skill_ref["path"]}.skillEffect'))
         children = [effect_entry]
@@ -633,7 +658,7 @@ class CharacterDocument:
             skill_name=skill["name"], skill_id=skill["id"], effect_id=skill["skillEffect"],
             rank=skill.get("skillRank", 0), raw_status_code=skill.get("eff_desc"),
         )
-        if label != "神秘术" or not effect:
+        if label not in ("神秘术", "技能") or not effect:
             return item
         data = item["data"]
         show_tag = effect.get("showTag")
@@ -656,6 +681,8 @@ class CharacterDocument:
             self.src.ref(effect_ref["source"], f"{effect_path}.{key}")
             for key in ("showTag", "effectTag") if key in effect
         )
+        if label == "技能":
+            return item  # Supplemental definitions are not separately displayed cards.
         qte_cost, qte_cost_ref = self.extra_field(f"qteSkCost{skill['id']}")
         qte_first_ability, qte_ability_ref = self.extra_field("qteSkAbility")
         if isinstance(qte_cost, int):
@@ -965,13 +992,37 @@ class CharacterDocument:
             match = re.search(rf"\[{key}\]\s*=\s*\{{[^}}]*?\['chs'\]\s*=\s*'([^']+)'", body)
             if not match:
                 self.src.issue(KEY_MAP, f"{table}.{key}", "分类名称未找到")
-            return match[1] if match else str(key)
+            return match[1] if match else None
 
         version_source = self.src.record("模块:Version", wiki=True) or ""
         version = next((
             match[1] for block in re.split(r"(?=\{\s*\['编号'\])", version_source)
-            if f"'{self.name}'" in block and (match := re.search(r"\['编号'\]\s*=\s*'([^']+)'", block))
+            if (roster := re.search(r"\['角色'\]\s*=\s*\{([^}]*)\}", block, re.S))
+            and f"'{self.name}'" in roster[1] and (match := re.search(r"\['编号'\]\s*=\s*'([^']+)'", block))
         ), "")
+        release_date = self.params.get("实装日期")
+        match = re.fullmatch(r"(\d{4})年(\d{1,2})月(\d{1,2})日", release_date or "")
+        identity = {
+            "id": self.id, "name": self.name, "name_en": self.role["nameEng"],
+            "profile_sources": [self.title, self.name], "rarity": self.role["rare"] + 1,
+            "afflatus_id": self.role["career"], "afflatus": label("afflatus_map", self.role["career"]),
+            "damage_type_id": self.role["dmgType"], "damage_type": label("dmg_type_map", self.role["dmgType"]),
+            "character_type_id": self.role["heroType"], "character_type": label("hero_type_map", self.role["heroType"]),
+            "birthday": self.role.get("roleBirthday"), "gender_id": self.role.get("gender"),
+            "is_online": str(self.role["isOnline"]) == "1",
+            "release_date": date(*map(int, match.groups())).isoformat() if match else None,
+            "release_version": version or None, "is_sp": self.role.get("isSP"),
+            "original_character_id": self.role.get("oriHeroId") or None,
+            "sp_name": self.role.get("spName") or None, "stat_share": self.role.get("statShare"),
+            "source_refs": [self.char_ref(f"$.{field}") for field in (
+                "id", "name", "nameEng", "rare", "career", "dmgType", "heroType", "roleBirthday",
+                "gender", "isOnline", "isSP", "oriHeroId", "spName", "statShare",
+            ) if field in self.role],
+        }
+        date_refs = ([self.param_ref("实装日期")] if release_date else [])
+        if version:
+            date_refs.append(self.src.ref("模块:Version", self.name))
+        identity["source_refs"].extend(date_refs)
         tags = {str(row["id"]): row for row in (self.src.record(BATTLE_TAGS) or {}).values()}
         tag_rows = [
             self.lookup(tags, key, self.title, "$.battleTag") for key in fields(self.role["battleTag"], "#")
@@ -979,9 +1030,8 @@ class CharacterDocument:
         label_names = "、".join(row["tagName"] for row in tag_rows if row)
         result = [entry(
             "角色身份",
-            f"{self.role['rare'] + 1} 星 · "
-            f"灵感 {label('afflatus_map', self.role['career'])} · 创伤 {label('dmg_type_map', self.role['dmgType'])} · "
-            f"{label('hero_type_map', self.role['heroType'])}",
+            f"{identity['rarity']} 星 · 灵感 {identity['afflatus'] or '未知'} · "
+            f"创伤 {identity['damage_type'] or '未知'} · {identity['character_type'] or '类型未标注'}",
             refs=[self.char_ref("$"), self.src.ref(CHAR_MAP, f"$.name.{self.name}"), self.src.ref(KEY_MAP, "分类映射")],
         )]
         self.with_media(result[0], [
@@ -991,6 +1041,15 @@ class CharacterDocument:
             asset(f"coer{self.role['heroType']}.png", "character_type", "角色类别图标"),
             asset(f"signature-{self.id}.png", "signature", "角色签名"),
         ])
+        if identity["is_sp"] and (original := identity["original_character_id"]):
+            original_name = self.src.record(CHAR_MAP)["id"].get(str(original))
+            if original_name:
+                result.append(entry("SP 形态", f"{original_name}的{identity['sp_name'] or 'SP'}形态",
+                                    kind="sp_form", original_character_id=original,
+                                    refs=[self.char_ref("$.isSP"), self.char_ref("$.oriHeroId"),
+                                          self.char_ref("$.spName"), self.src.ref(CHAR_MAP, f'$.id["{original}"]')]))
+            else:
+                self.src.issue(self.title, "$.oriHeroId", f"未匹配原版角色 {original}")
         if banner := re.fullmatch(FILE_LINK, self.params.get("限定", "")):
             options = fields(banner[2])
             caption = options[-1] if options and "=" not in options[-1] else "限定"
@@ -1041,12 +1100,13 @@ class CharacterDocument:
                                                    for name in featured]))
         exchange = entry("兑换说明", plain(self.role["desc2"]), refs=[self.char_ref("$.desc2")])
         result.append(self.with_media(exchange, [asset(f"Item_hero-{self.id}.png", "exchange_icon", "兑换图标")]))
-        if release_date := self.params.get("实装日期"):
+        if release_date or version:
             version_label = f"{version}版本" if re.fullmatch(r"\d+(?:\.\d+)+", version) else version
-            result.append(entry("实装日期", " · ".join(filter(None, [release_date, version_label])),
-                                refs=[self.param_ref("实装日期"), self.src.ref("模块:Version", self.name)]))
+            title = "实装日期" if release_date else "版本收录"
+            text = " · ".join(filter(None, [release_date, version_label]))
+            result.append(entry(title, text if release_date else f"{text}（原页未填实装日期）", refs=date_refs))
         role_description, role_ref = self.extra_field("role")
-        note = self.text_entry("战斗定位", role_description, role_ref)
+        note = self.text_entry("战斗定位", role_description, role_ref) if role_description else entry("战斗定位")
         note["text"] = "\n\n".join(filter(None, (label_names, note["text"])))
         note["source_refs"][:0] = [self.char_ref("$.battleTag"), self.src.ref(BATTLE_TAGS, "$")]
         note["data"] = {"battle_tags": [
@@ -1086,7 +1146,7 @@ class CharacterDocument:
         )
         recommendation_group["entries"] = recommendations
         result.append(recommendation_group)
-        return result
+        return identity, result
 
     def passives(self):
         rows = []
@@ -1198,7 +1258,10 @@ class CharacterDocument:
                         self.src.issue(self.title, f"{path}.exchangeSkill", f"未识别的替换引用 {code}")
                 effect = self.text_entry("流变效果", raw["desc"], self.char_ref(f"{path}.desc"),
                                          kind="reshape_effect", level=level, facet_id=int(facet_id),
-                                         skill_replacements=replacements)
+                                         skill_replacements=replacements, qte_id=raw.get("qteid"),
+                                         skill_groups={key: raw[key] for key in ("skillGroup1", "skillGroup2", "skillEx")
+                                                       if raw.get(key)})
+                effect["source_refs"].append(self.char_ref(path))
                 if replacements:
                     effect["source_refs"].append(self.char_ref(f"{path}.exchangeSkill"))
                 rows.append(entry(f"流变 {level}", refs=[self.char_ref(path)], children=[effect],
@@ -1239,7 +1302,11 @@ class CharacterDocument:
                 effect = self.text_entry(
                     "狂想效果", raw["desc"], self.char_ref(f"{path}.desc"),
                     kind="euphoria_effect", facet_id=int(identifier), level=level, skill_replacements=replacements,
+                    fight_device=raw.get("fight_device") or {}, qte_add=raw.get("qteAdd"),
+                    device_add=raw.get("deviceAdd"), power_add=raw.get("powerAdd"),
+                    unique_skill_point=raw.get("uniqueSkill_point"), ex_level_exchange=raw.get("ex_level_exchange"),
                 )
+                effect["source_refs"].append(self.char_ref(path))
                 if replacements:
                     effect["source_refs"].append(self.char_ref(f"{path}.exchangeSkills"))
                 items.append(entry(f"等级 {level}", refs=[self.char_ref(path)], children=[effect], level=level))
@@ -1433,7 +1500,7 @@ class CharacterDocument:
             style_ref = self.src.ref(STYLE, f'$["{mould}"][?(@.styleId=={identifier})]')
             effect_refs = [
                 style_ref, level_ref,
-                self.char_ref("$.character_level[?(@.level==180)]"),
+                self.char_ref(f"$.character_level[{len(self.role['character_level']) - 1}]"),
                 self.src.ref(MODULE, "generateResonateSwitchBlock"),
                 cube["source_refs"][0],
             ]
@@ -1534,35 +1601,44 @@ class CharacterDocument:
     def voices(self):
         skins = {str(skin["id"]): skin.get("characterSkin") or skin["name"] for skin in self.role["skin"]}
         groups = defaultdict(list)
-        seen = set()
+        seen = {}
 
         def transcript(value):
             return plain(re.sub(r"#[0-9.]+\|?", "", value or ""))
 
-        rows = sorted(enumerate(self.role.get("character_voice") or []),
+        source_rows = self.role.get("character_voice") or []
+        records = [
+            {"source_ref": self.char_ref(f"$.character_voice[{index}]"), "raw": raw,
+             "transcripts": {lang: transcript(raw[field]) for lang, field in VOICE_FIELDS.items() if raw.get(field)}}
+            for index, raw in enumerate(source_rows)
+        ]
+        rows = sorted(enumerate(source_rows),
                       key=lambda row: (row[1]["skins"] or "", row[1]["sortId"]))
         for index, raw in rows:
             # The page filters identical Simplified Chinese lines with the same title before grouping by clothing.
             key = (raw["name"], re.sub(r"#[0-9.]+\|?", "", raw.get("content") or ""))
-            if not key[1] or key in seen:
+            if not key[1]:
                 continue
-            seen.add(key)
+            if key in seen:
+                seen[key]["data"]["record_indices"].append(index)
+                continue
             skin_id = str(raw.get("skins") or "").split("#", 1)[0]
             group = skins.get(skin_id, skin_id) if skin_id and skin_id[-2:] not in ("01", "02") else "初始衣着"
-            languages = {language: transcript(raw[field]) for language, field in VOICE_FIELDS.items() if raw.get(field)}
+            languages = records[index]["transcripts"]
             subtitle = f"\n\n英语　{languages['英']}" if languages.get("英") else ""
             item = entry(
                 raw["name"], languages["简中"] + subtitle, refs=[self.char_ref(f"$.character_voice[{index}]")],
                 event=raw.get("eventName"), clothing=raw.get("skins"), unlock_condition=raw.get("unlockCondition"),
-                transcripts=languages,
+                kind="voice", transcripts=languages, record_indices=[index],
             )
+            seen[key] = item
             if event := raw.get("eventName"):
                 self.with_media(item, [
                     asset(expected_voice_filename(event, language), "voice_recording", label, language=language)
                     for label, language in PAGE_AUDIO.items()
                 ], media_type="audio")
             groups[group].append(item)
-        return [entry(group, children=items) for group, items in groups.items()]
+        return records, [entry(group, children=items) for group, items in groups.items()]
 
     def udimo(self):
         shapes = {}
@@ -1586,7 +1662,8 @@ class CharacterDocument:
                 "shape_reference": reference, "source_ref": self.char_ref(f"$.skin[{index}].alternateSpine"),
             })
         item = entry(
-            "尤提姆设定", plain(self.params.get("udimo")), refs=[self.param_ref("udimo"), self.char_ref("$.skin")],
+            "尤提姆设定", plain(self.params.get("udimo")),
+            refs=[self.char_ref("$.skin")] + ([self.param_ref("udimo")] if self.params.get("udimo") else []),
             shape_references=list(shapes), variants=list(variants.values()),
         )
         return [self.with_media(item, [
@@ -1761,6 +1838,158 @@ class CharacterDocument:
                               kind="wiki_appendix", source_wikitext=self.page_appendix))
         return rows
 
+    def skill_versions(self, sections):
+        """Keep one definition per missing ID, with all source contexts attached."""
+        def walk(rows):
+            for row in rows:
+                yield row
+                yield from walk(row.get("entries", []))
+
+        current = [node for _, _, roots in sections for node in walk(roots)]
+        known = {n["data"]["skill_id"] for n in current if n.get("kind") == "skill_variant"}
+        uses = defaultdict(list)
+        origins = defaultdict(list)
+        facets = self.role.get("character_destiny_facets_consume") or {}
+
+        def link(identifier, path, relation, **context):
+            if identifier and int(identifier) and int(identifier) not in known:
+                links = origins if relation == "source" else uses
+                info = {"relation": relation, "source_ref": self.char_ref(path), **context}
+                if info not in links[int(identifier)]:
+                    links[int(identifier)].append(info)
+
+        for node in current:
+            data = node.get("data", {})
+            if data.get("replaces_skill_id"):
+                link(data["replaces_skill_id"], node["source_refs"][0]["path"], "source",
+                     to_skill_id=data["skill_id"])
+            if node.get("kind") not in ("euphoria_effect", "reshape_effect"):
+                continue
+            is_reshape = node["kind"] == "reshape_effect"
+            path = node["source_refs"][0]["path"].removesuffix(".desc")
+            context = {"facet_id": data["facet_id"], "level": data["level"],
+                       "stage": "reshape" if is_reshape else "euphoria"}
+            field = "exchangeSkill" if is_reshape else "exchangeSkills"
+            for pair in data["skill_replacements"]:
+                link(pair["to_skill_id"], f"{path}.{field}", "replacement",
+                     from_skill_id=pair["from_skill_id"], **context)
+                link(pair["from_skill_id"], f"{path}.{field}", "source",
+                     to_skill_id=pair["to_skill_id"], **context)
+            for key, code in data.get("skill_groups", {}).items():
+                for branch, group in enumerate(fields(code, ",")):
+                    for token in fields(group):
+                        link(token.split("#")[-1], f"{path}.{key}", "slot", field=key, branch=branch, **context)
+            device = data.get("fight_device", {})
+            for key in ("skill1", "skill2", "uniqueSkill", "powerSkill", "specialPowerSkill"):
+                for code in fields(device.get(key)):
+                    link(code.split("#")[0], f"{path}.fight_device.{key}", "device", field=key, **context)
+
+        # The Wiki selects one ordinary device card per slot. Other references
+        # do not, by themselves, prove that a card can be played or ranked up.
+        for code in fields(self.role.get("activeSkill")):
+            slot, _, forms = code.partition("#")
+            for branch, form in enumerate(fields(forms, ",")):
+                for position, identifier in enumerate(fields(form, "#"), 1):
+                    if identifier.isdecimal() and int(identifier) not in uses:
+                        link(identifier, "$.activeSkill", "unverified", slot=int(slot), branch=branch, position=position)
+        for identifier in self.role.get("skill", {}):
+            if int(identifier) not in uses and int(identifier) not in origins:
+                link(identifier, f'$.skill["{identifier}"]', "unverified")
+        for identifier, links in origins.items():
+            uses[identifier].extend(links)
+
+        groups = defaultdict(list)
+        unverified = "原始配置中的其他技能（生效条件待核对）"
+        pending = []
+        for identifier, bindings in uses.items():
+            refs = []
+            for binding in bindings:
+                if binding["source_ref"] not in refs:
+                    refs.append(binding["source_ref"])
+            raw = self.role.get("skill", {}).get(str(identifier))
+            if raw:
+                ref = self.char_ref(f'$.skill["{identifier}"]')
+            else:
+                title = f"Data:Skill/{identifier}.json"
+                raw = self.src.record(title, report_missing=False)
+                ref = self.src.ref(title, "$")
+            if not raw or raw.get("id") != identifier:
+                self.src.issue(self.title, refs[0]["path"], f"技能 {identifier} 缺少匹配的定义，生效情况待核对")
+                pending.append({"skill_id": identifier, "bindings": bindings, "resolution_status": "missing_definition"})
+                continue
+
+            variant = self.ability(raw, ref, *refs, label="技能")
+            details = variant["data"]
+            details["bindings"] = bindings
+            details["resolution_status"] = "unverified" if bindings[0]["relation"] == "unverified" else "explicit"
+            variant["title"] = raw.get("name") or "未命名技能"
+            if details["rank"]:
+                variant["title"] += f" · {details['rank']} 星"
+            if not variant["entries"][0]["text"]:
+                self.src.issue(self.title, refs[0]["path"], f"技能 {identifier} 的源效果说明为空")
+                details["resolution_status"] = "missing_description"
+                variant["entries"][0]["kind"] = "missing_description"
+                variant["entries"][0]["title"] = "源效果说明为空，待核对"
+
+            # Keep numeric identifiers out of the reader-facing headings.
+            headings = defaultdict(list)
+            for item in bindings:
+                if item["relation"] == "source":
+                    continue
+                if item["relation"] == "unverified":
+                    headings.setdefault(unverified, [])
+                    continue
+                title = "流变" if item["stage"] == "reshape" else "狂想"
+                title += " · " + facets[str(item["facet_id"])]["name"]
+                if item["relation"] == "device":
+                    title += " · 术具"
+                if item["level"] not in headings[title]:
+                    headings[title].append(item["level"])
+            group = " / ".join(
+                f"{title} · 等级 {'、'.join(map(str, levels))}" if levels else title
+                for title, levels in headings.items()
+            ) or "替换前的技能定义"
+            groups[group].append(variant)
+
+        # Distinguish the source of equal-name, equal-rank versions without
+        # inferring unlock thresholds from the order or suffix of a skill ID.
+        locations = defaultdict(list)
+        for section, _, roots in sections:
+            for root in roots:
+                if section == "portraits" and root.get("title", "").startswith("塑造 "):
+                    label = root["title"]
+                elif section == "skills":
+                    label = root["title"] if root.get("kind") == "skill_set" else "基础技能"
+                elif section == "passives":
+                    label = root["title"]
+                else:
+                    continue
+                for node in walk([root]):
+                    if node.get("kind") == "skill_variant":
+                        locations[node["data"]["skill_id"]].append(label)
+        result = []
+        for title, variants in groups.items():
+            totals = Counter(v["title"] for v in variants)
+            for v in variants:
+                bindings = v["data"]["bindings"]
+                labels = list(dict.fromkeys(label for b in bindings for label in locations.get(b.get("from_skill_id"), [])))
+                if labels:
+                    v["data"]["source_locations"] = labels
+                    if totals[v["title"]] > 1:
+                        v["title"] += "（原技能见" + "、".join(labels) + "）"
+                if title == unverified and "position" in bindings[0]:
+                    v["title"] += f"（栏位 {bindings[0]['slot']} 的第 {bindings[0]['position']} 条配置）"
+            totals = Counter(v["title"] for v in variants)
+            seen = Counter()
+            for v in variants:
+                label = v["title"]
+                if totals[label] > 1:
+                    seen[label] += 1
+                    v["title"] += f"（记录 {seen[label]}）"
+            note = "配置顺序仅供核对，实战启用条件和阶数尚未确认。" if title == unverified else ""
+            result.append(entry(title, note, children=variants, kind="skill_version_group"))
+        return result, pending
+
     def build(self):
         self.src.record("模板:角色数据", wiki=True)
         self.src.record(MODULE, wiki=True)
@@ -1768,8 +1997,10 @@ class CharacterDocument:
         base_section = [entry("SET A", refs=[self.src.ref(OVERWRITE, f"Char/{self.id}.activeSkill_set_1")],
                               children=skills, kind="skill_set")] if "1" in self.skill_sets else skills
         reshapes = self.portrait_reshapes()
+        identity, profile = self.profile()
+        voice_records, voices = self.voices()
         sections = [
-            ("profile", "基础资料", self.profile()),
+            ("profile", "基础资料", profile),
             ("skills", self.params.get("skillTitle") or "神秘术", [*base_section, *self.skill_variations()]),
             ("passives", "传承", self.passives()),
             ("portraits", "塑造流变" if reshapes else "塑造", [*self.portraits(), *reshapes]),
@@ -1781,20 +2012,24 @@ class CharacterDocument:
             ("resonance-materials", "共鸣素材", self.resonance_materials()),
             ("collections", "单品", self.dossiers(2)),
             ("stories", "文化", self.dossiers(3)),
-            ("voices", "语音", self.voices()),
+            ("voices", "语音", voices),
             ("udimo", "尤提姆", self.udimo()),
             ("wilderness", "荒原对话", self.wilderness()),
             ("birthday", "生日签到", self.birthday()),
             ("illustrations", "剧情立绘", self.illustrations()),
             ("supplement", "补充", self.supplement()),
         ]
+        versions, pending = self.skill_versions(sections)
+        if versions:
+            sections.insert(5, ("skill-versions", "技能版本补充", versions))
         if special := self.special_mechanisms():
             sections.insert(2, special)
         return {
-            "schema": "huiji-character-document/v1",
+            "schema": DOCUMENT_SCHEMA,
             "source_snapshot": self.src.root.name,
-            "character": {"id": self.id, "name": self.name, "name_en": self.role["nameEng"],
-                          "profile_sources": [self.title, self.name]},
+            "character": identity,
+            "voice_records": voice_records,
+            "pending_skill_definitions": pending,
             "sections": [{"key": key, "title": title, "entries": entries} for key, title, entries in sections if entries],
             "unresolved": self.src.issues,
             "sources": self.src.sources,
@@ -1810,6 +2045,8 @@ def render_markdown(document):
         lines.append(f"{margin}- **{item['title']}**")
         paragraph_labels = item.get("data", {}).get("paragraph_labels", ())
         for index, text_line in enumerate(item["text"].splitlines()):
+            if item.get("kind") == "voice" or "step_id" in item.get("data", {}):
+                text_line = text_line.replace("<", "&lt;").replace(">", "&gt;")
             text_line = re.sub(r"(?<=[\w%】）)])\*(?=[+-]?\d)", r"\\*", text_line)
             if index < len(paragraph_labels):
                 text_line = f"**{paragraph_labels[index]}** {text_line}"

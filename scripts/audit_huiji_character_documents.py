@@ -27,7 +27,6 @@ def coverage_gaps(character, nodes, section_counts):
     required_titles = {
         "hero_upgrade_breaklevel": "升华神秘术",
         "character_rank_replace": "洞悉后神秘术",
-        "fight_device": "术具",
         "powerMax": "灵光上限",
     }
     gaps = [
@@ -37,9 +36,29 @@ def coverage_gaps(character, nodes, section_counts):
     for key, section in ((3123, "weapons"), (3124, "assassin-abilities")):
         if character.id == key and not section_counts.get(section):
             gaps.append(section)
+    if device := character.role.get("fight_device"):
+        groups = [n for n in nodes if n.get("kind") == "fight_device"]
+        if len(groups) != 1 or groups[0]["data"].get("id") != device.get("id"):
+            gaps.append("术具配置")
+        else:
+            cards = {item["entries"][0]["data"]["skill_id"]: item["data"].get("quantity")
+                     for item in entries(groups) if item.get("kind") == "skill_group"}
+            for field in ("powerSkill", "specialPowerSkill"):
+                for code in fields(device.get(field)):
+                    identifier, quantity = map(int, fields(code, "#"))
+                    if cards.get(identifier) != quantity:
+                        gaps.append(f"术具配置 {field} 的卡牌 {identifier} 或张数不符")
     if character.skill_sets and not {"SET A", "SET B"}.issubset(titles):
         gaps.append("SET A / SET B")
     emitted = {node["data"]["skill_id"] for node in nodes if node.get("kind") == "skill_variant"}
+    expected = set(map(int, character.role.get("skill", {})))
+    for key, field in (("character_destiny_facets", "exchangeSkills"), ("destiny_facets_ex_level", "exchangeSkill")):
+        for levels in (character.role.get(key) or {}).values():
+            for row in levels:
+                for code in fields(row.get(field)):
+                    expected.add(int(code.split("#")[-1]))
+    if missing := expected - emitted:
+        gaps.append(f"内嵌或替换目标技能缺失 {sorted(missing)}")
     for key, value in character.params.items():
         if re.fullmatch(r"(?:extraCard|euphoriaCard)\w*", key) and value:
             ids = {int(part) for part in re.split(r"[/#,]", value) if part.strip().isdecimal()}
@@ -51,8 +70,8 @@ def coverage_gaps(character, nodes, section_counts):
     return list(dict.fromkeys(gaps))
 
 
-def audit(root):
-    snapshot = Snapshot(root, name=None)
+def audit(root, *, on_document=None, snapshot=None):
+    snapshot = snapshot or Snapshot(root, name=None)
     mapping = snapshot.record(CHAR_MAP)["id"]
     snapshot.index_characters(mapping.values())
     source_tags = snapshot.record(BATTLE_TAGS)
@@ -110,7 +129,11 @@ def audit(root):
                 other_issues=[issue for issue in issues if issue["source"] != MANIFEST],
                 mechanism_gaps=coverage_gaps(character, nodes, section_counts),
             )
+            if on_document:
+                on_document(character, document, markdown, nodes, summary)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError, StopIteration) as error:
+            if on_document:
+                raise
             summary.update(status="failed", error=f"{type(error).__name__}: {error}")
         results.append(summary)
     return {
