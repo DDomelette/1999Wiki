@@ -8,7 +8,7 @@
 
 | 进度 | 内容 | 查阅入口 |
 | --- | --- | --- |
-| 已有 | 角色档案导出、机制审计、两批技能替换切片实验 | [档案与建模备忘](../../temp/character_document_test/res1999_2026120223/README.md) · [角色审计](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.md) |
+| 已迁入 | 角色档案导出、19 位角色的三组复核样本、机制审计、两批技能替换切片实验 | [档案与建模备忘](../../temp/character_document_test/res1999_2026120223/README.md) · [角色审计](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.md) |
 | 接下来 | 盘点角色、心相、材料三类数据的来源、身份、数量和缺项。各找一个能互相引用的样本，验证从原始字段到档案再到切片的全过程。 | [现有快照读取](../../src/huiji_rag/source.py) · [角色生成器](../../scripts/build_huiji_character_document.py) |
 | 待验证 | 全量生成与增量更新、跨类关联、新检索、图谱查询 | 下文的目录和例题是初步方案 |
 
@@ -84,3 +84,33 @@ corpus-v2/<快照名>/build-001/
 先用同一批问题比较旧链路和新方案。单字段优先精确查找，语义问题尝试 BM25 和向量检索，需要上下文时沿父子块展开，跨实体或统计问题再用关系查询与程序计算。对比证据覆盖、串角色或串版本、引用准确性以及查询开销。新索引和向量集合独立构建，验证通过后另行决定如何切换与回退。
 
 已有 `codex/knowledge-graph` 分支保留了角色、组织与来源证据实验，详见该分支的 `docs/knowledge-graph/2026-10-21-g11-implementation-report.md`。接入前先核对依赖旧切片编号的节点，验证重新切片后是否仍能找到对应关系和原文。
+
+## 交接记录 · 2026-12-12
+
+从 [dev-claw 的 PR #14](https://github.com/DDomelette/1999Wiki/pull/14) 对应提交 `7ad4ba4` 迁入代码、测试与样本，沿用原路径。[早期数据结构规格](../superpowers/specs/2026-10-27-dev-claw-data-structure-upgrade-spec.md) 保留当时的技能分层设计。这里记录后续的验证结果和调整。
+
+| 从哪里看 | 目前能核对什么 |
+| --- | --- |
+| [卡牌类型](../../temp/character_document_test/res1999_2026120223/character_document_samples_10_card_types/README.md) · [形态与洞知](../../temp/character_document_test/res1999_2026120223/character_document_samples_sp/README.md) · [术具](../../temp/character_document_test/res1999_2026120223/character_document_samples_fight_device/README.md) | 角色原名及版本、卡面和效果标识、洞知消耗、交感能量牌的配置与动态生成 |
+| [机制审计脚本](../../scripts/audit_huiji_character_documents.py) · [审计数据](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.json) | 本轮复查角色索引 142 条，其中 141 份可生成、1 条占位。14 个机制标签覆盖 68 位角色，共 75 条关联。档案能生成仍可能存在媒体缺项 |
+| [30 个名称的代表角色与抽查重点](../../tests/fixtures/corpus_v2/character_review_cases.jsonl) | 从本地 `mechanism_review` 提取，按角色编号和战斗标签逐条核对。每行的 `focus` 是抽查方向，角色实际归属看审计数据和对应快照 |
+| [替换切片脚本](../../scripts/build_huiji_skill_replacement_samples.py) · [5 人问答核对](../../temp/character_document_test/res1999_2026120223/skill_replacement_samples/问答核对.md) · [10 人样本](../../temp/character_document_test/res1999_2026120223/skill_replacement_samples_10/README.md) | 复现 5 人样本的 47 个父块和 154 个子块，以及 10 人样本的 71 个父块和 206 个子块。两批有重叠，按批次比较 |
+
+**标签同名时保留原编号。** 当前快照的 30 个战斗标签名称对应 32 个在用编号。「输出」有 `101` 和 `116`，「辅助」有 `102` 和 `117`。原抽查按名称选取，覆盖了 `101` 和 `117`。按编号验收时还要补 `116` 和 `102`。37 的狂想里有洞知咒语，查技能机制与查基础战斗标签应分开处理。
+
+**重建与归档的差异。** 两批重建的父块与原记录一致。子块保留了原引用，新增 `showTag` 和 `effectTag` 的来源路径，编号、检索文本和问答正文一致。5 人核对稿的介绍和目录另有复杂度标注。比较时按块编号和字段核对，历史文件保持原样。
+
+### 用现有脚本复查
+
+在本工作树根目录运行 PowerShell。下面的例子写入独立临时目录，避免覆盖已归档的样本。
+
+```powershell
+$raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
+$out = Join-Path ([System.IO.Path]::GetTempPath()) ("corpus-review-" + [guid]::NewGuid())
+python -B -X utf8 -m scripts.build_huiji_character_document --raw-root $raw --output-dir "$out/characters" --character 诺谛卡 --character 赫多涅
+python -B -X utf8 -m scripts.build_huiji_skill_replacement_samples --raw-root $raw --output-dir "$out/mixed" --sample-set mixed
+python -B -X utf8 -m scripts.audit_huiji_character_documents --raw-root $raw --output-dir "$out/audit"
+Write-Output $out
+```
+
+角色脚本按指定名字导出，审计脚本逐角色检查并写报告。全量多类别导出入口、正式新索引和图谱接入仍待实现。
