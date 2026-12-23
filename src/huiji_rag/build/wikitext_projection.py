@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass, field
 from types import MappingProxyType
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..text import split_wikitext_top_level
 from .page_sources import JsonlRow, PageRevisionJoin
 
 
@@ -361,7 +362,7 @@ def scan_wikitext(content: str) -> WikitextScan:
         redirect_match = _REDIRECT_RE.match(line)
         if redirect_match:
             flush_paragraph()
-            redirects.append(_split_top_level(redirect_match.group(1), "|")[0].strip())
+            redirects.append(split_wikitext_top_level(redirect_match.group(1), "|")[0].strip())
             offset += len(raw_line)
             continue
 
@@ -978,7 +979,7 @@ def _scan_inline(
                 )
                 break
             inner = text[index + 2 : end - 2]
-            parts = _split_top_level(inner, "|")
+            parts = split_wikitext_top_level(inner, "|")
             target = parts[0].strip()
             if _is_file_target(target):
                 image = _image_from_parts(
@@ -1101,39 +1102,6 @@ def _balanced_end(text: str, start: int, opener: str, closer: str) -> int | None
     return None
 
 
-def _split_top_level(text: str, separator: str) -> list[str]:
-    parts: list[str] = []
-    start = 0
-    link_depth = 0
-    template_depth = 0
-    index = 0
-    while index < len(text):
-        if text.startswith("[[", index):
-            link_depth += 1
-            index += 2
-            continue
-        if text.startswith("]]", index) and link_depth:
-            link_depth -= 1
-            index += 2
-            continue
-        if text.startswith("{{", index):
-            template_depth += 1
-            index += 2
-            continue
-        if text.startswith("}}", index) and template_depth:
-            template_depth -= 1
-            index += 2
-            continue
-        if text.startswith(separator, index) and not link_depth and not template_depth:
-            parts.append(text[start:index])
-            index += len(separator)
-            start = index
-            continue
-        index += 1
-    parts.append(text[start:])
-    return parts
-
-
 def _simple_display_title(inner: str) -> str:
     folded = inner.casefold()
     value = ""
@@ -1206,7 +1174,7 @@ def _consume_gallery(
         stripped = line.strip()
         if not stripped:
             continue
-        parts = _split_top_level(stripped, "|")
+        parts = split_wikitext_top_level(stripped, "|")
         target = parts[0].strip()
         if not _is_file_target(target):
             target = f"File:{target}"

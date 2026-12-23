@@ -155,6 +155,10 @@ def test_predownload_allowlist_without_sha256_records_computed_digests(tmp_path)
     assert receipt["actual_sha1"] == hashlib.sha1(body).hexdigest()
     assert receipt["actual_sha256"] == hashlib.sha256(body).hexdigest()
     assert receipt["actual_size"] == len(body)
+    assert receipt["resource_id"] == row["resource_id"]
+    assert receipt["media_id"] == f"media:sha1:{receipt['actual_sha1']}"
+    assert receipt["content_resource_id"] == f"resource:sha256:{receipt['actual_sha256']}"
+    assert receipt["local_relpath"] == row["local_relpath"]
 
 
 @pytest.mark.parametrize(
@@ -201,6 +205,8 @@ def test_resource_downloader_skips_existing_valid_staging_file(tmp_path):
     assert target.read_bytes() == body
     assert summary.skipped == 1
     assert summary.downloaded == 0
+    receipt = json.loads((tmp_path / "staging/download_receipt.v1.jsonl").read_text(encoding="utf-8"))
+    assert receipt["content_resource_id"] == f"resource:sha256:{hashlib.sha256(body).hexdigest()}"
 
 
 def test_zero_expected_bytes_with_missing_staging_file_makes_no_network_call(tmp_path):
@@ -216,6 +222,8 @@ def test_zero_expected_bytes_with_missing_staging_file_makes_no_network_call(tmp
 
     assert summary.failed == 1
     assert calls == []
+    receipt = json.loads((tmp_path / "staging/download_receipt.v1.jsonl").read_text(encoding="utf-8"))
+    assert receipt["content_resource_id"] is receipt["media_id"] is receipt["local_relpath"] is None
     assert not (tmp_path / "staging" / row["local_relpath"]).exists()
 
 

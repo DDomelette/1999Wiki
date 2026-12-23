@@ -1,0 +1,2 @@
+character_document_samples_*/*.json linguist-generated=true
+character_document_samples_*/[0-9]*.md linguist-generated=true

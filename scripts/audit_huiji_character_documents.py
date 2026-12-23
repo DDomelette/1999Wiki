@@ -11,7 +11,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts.build_huiji_character_document import (
-    BATTLE_TAGS, CHAR_MAP, MANIFEST, STATUS_TEMPLATE, CharacterDocument, Snapshot, fields, render_markdown,
+    BATTLE_TAGS, CHAR_MAP, MANIFEST, STATUS_TEMPLATE, CharacterDocument, Snapshot, character_scopes,
+    fields, render_markdown,
 )
 from src.huiji_rag.source import resolve_raw_snapshot
 
@@ -27,7 +28,6 @@ def coverage_gaps(character, nodes, section_counts):
     required_titles = {
         "hero_upgrade_breaklevel": "升华神秘术",
         "character_rank_replace": "洞悉后神秘术",
-        "fight_device": "术具",
         "powerMax": "灵光上限",
     }
     gaps = [
@@ -37,9 +37,29 @@ def coverage_gaps(character, nodes, section_counts):
     for key, section in ((3123, "weapons"), (3124, "assassin-abilities")):
         if character.id == key and not section_counts.get(section):
             gaps.append(section)
+    if device := character.role.get("fight_device"):
+        groups = [n for n in nodes if n.get("kind") == "fight_device"]
+        if len(groups) != 1 or groups[0]["data"].get("id") != device.get("id"):
+            gaps.append("术具配置")
+        else:
+            cards = {item["entries"][0]["data"]["skill_id"]: item["data"].get("quantity")
+                     for item in entries(groups) if item.get("kind") == "skill_group"}
+            for field in ("powerSkill", "specialPowerSkill"):
+                for code in fields(device.get(field)):
+                    identifier, quantity = map(int, fields(code, "#"))
+                    if cards.get(identifier) != quantity:
+                        gaps.append(f"术具配置 {field} 的卡牌 {identifier} 或张数不符")
     if character.skill_sets and not {"SET A", "SET B"}.issubset(titles):
         gaps.append("SET A / SET B")
     emitted = {node["data"]["skill_id"] for node in nodes if node.get("kind") == "skill_variant"}
+    expected = set(map(int, character.role.get("skill", {})))
+    for key, field in (("character_destiny_facets", "exchangeSkills"), ("destiny_facets_ex_level", "exchangeSkill")):
+        for levels in (character.role.get(key) or {}).values():
+            for row in levels:
+                for code in fields(row.get(field)):
+                    expected.add(int(code.split("#")[-1]))
+    if missing := expected - emitted:
+        gaps.append(f"内嵌或替换目标技能缺失 {sorted(missing)}")
     for key, value in character.params.items():
         if re.fullmatch(r"(?:extraCard|euphoriaCard)\w*", key) and value:
             ids = {int(part) for part in re.split(r"[/#,]", value) if part.strip().isdecimal()}
@@ -51,9 +71,10 @@ def coverage_gaps(character, nodes, section_counts):
     return list(dict.fromkeys(gaps))
 
 
-def audit(root):
-    snapshot = Snapshot(root, name=None)
+def audit(root, *, on_document=None, snapshot=None):
+    snapshot = snapshot or Snapshot(root, name=None)
     mapping = snapshot.record(CHAR_MAP)["id"]
+    scopes = character_scopes(snapshot)
     snapshot.index_characters(mapping.values())
     source_tags = snapshot.record(BATTLE_TAGS)
     tag_catalog = {tag["id"]: {**tag, "characters": []} for tag in source_tags.values()}
@@ -65,24 +86,24 @@ def audit(root):
     results = []
     for identifier, name in mapping.items():
         title = f"Data:Char/{identifier}.json"
-        if ("wikitext.jsonl", name) not in snapshot.offsets and name == "???":
-            results.append({"id": int(identifier), "name": name, "status": "placeholder", "source": title})
-            continue
+        decision = scopes[int(identifier)]
+        scope = decision["scope"]
         actor = snapshot.for_character()
-        record = actor.record(title) or {}
+        record = actor.record(title)
+        summary = {
+            "id": int(identifier), "name": name, "source": actor.sources[title],
+            "is_online": record["isOnline"], **decision,
+        }
+        if scope in {"placeholder", "reused"}:
+            results.append({**summary, "status": scope})
+            continue
         tag_ids = list(dict.fromkeys(fields(record.get("battleTag"), "#")))
         feature_fields = (
             "hero_upgrade_breaklevel", "character_rank_replace", "fight_device", "powerMax",
             "character_destiny", "destiny_facets_ex_level",
         )
-        summary = {
-            "id": int(identifier), "name": name, "source": actor.sources.get(title),
-            "is_online": record.get("isOnline"), "battle_tag_ids": tag_ids,
-            "structure": [field for field in feature_fields if record.get(field)],
-        }
-        for tag in tag_ids:
-            if tag in tag_catalog:
-                tag_catalog[tag]["characters"].append(name)
+        summary["battle_tag_ids"] = tag_ids
+        summary["structure"] = [field for field in feature_fields if record.get(field)]
         try:
             character = CharacterDocument(actor, name)
             summary["card_parameters"] = [
@@ -100,7 +121,7 @@ def audit(root):
                 for match in STATUS_TEMPLATE.finditer(str(effect.get("desc") or ""))
             })
             summary.update(
-                status="generated",
+                status="generated" if scope == "official" else "reference",
                 section_counts=section_counts,
                 skill_variant_count=sum(node.get("kind") == "skill_variant" for node in nodes),
                 adaptive_skill_groups=sum(node["title"] == "可选神秘术" for node in nodes),
@@ -110,7 +131,15 @@ def audit(root):
                 other_issues=[issue for issue in issues if issue["source"] != MANIFEST],
                 mechanism_gaps=coverage_gaps(character, nodes, section_counts),
             )
+            if on_document:
+                on_document(character, document, markdown, nodes, summary)
+            if scope == "official":
+                for tag in tag_ids:
+                    if tag in tag_catalog:
+                        tag_catalog[tag]["characters"].append(name)
         except (ValueError, TypeError, KeyError, IndexError, AttributeError, StopIteration) as error:
+            if on_document:
+                raise
             summary.update(status="failed", error=f"{type(error).__name__}: {error}")
         results.append(summary)
     return {
@@ -133,9 +162,10 @@ def render_report(report):
     lines = [
         "# 灰机全量角色机制与生成检查", "",
         f"快照 `{report['snapshot']}`。共 {report['numeric_data_pages']} 个数字编号 Data 页，"
-        f"灰机角色索引含 {len(roles)} 条记录。成功生成 {outcomes['generated']} 份，"
-        f"失败 {outcomes['failed']} 条，跳过占位 {outcomes['placeholder']} 条。", "",
-        f"索引中的实装状态字段为 1 的记录有 {sum(str(role.get('is_online')) == '1' for role in roles)} 条。", "",
+        f"灰机角色索引含 {len(roles)} 条记录。正式档案 {outcomes['generated']} 份，"
+        f"未实装参考档案 {outcomes['reference']} 份，复用记录 {outcomes['reused']} 条，"
+        f"占位 {outcomes['placeholder']} 条，失败 {outcomes['failed']} 条。", "",
+        "战斗标签、机制和文档统计仅包含正式档案。", "",
         f"角色实际使用了 {len(names)} 个去重后的战斗标签名称。"
         f"下表列出标签表中 `typeid = 3` 的 {len(mechanics)} 个标签，"
         f"其中 {sum(bool(tag['characters']) for tag in mechanics)} 个在角色索引中已使用。"
@@ -147,13 +177,13 @@ def render_report(report):
         lines.append(f"| {tag['tagName']} | {len(characters)} | {'、'.join(characters) or '—'} |")
     lines.extend(["", "## 影响文档结构的源字段", "",
                   "| 数据结构 | 角色数 |", "| --- | ---: |"])
-    structures = Counter(field for role in roles for field in role.get("structure", []))
+    structures = Counter(field for role in generated for field in role.get("structure", []))
     for field, number in sorted(structures.items()):
         lines.append(f"| `{field}` | {number} |")
     lines.extend([
-        f"| 普通页声明额外卡牌 | {sum('extraCard' in role.get('card_parameters', []) for role in roles)} |",
-        f"| 普通页声明狂想额外卡牌 | {sum(any(key.startswith('euphoriaCard') for key in role.get('card_parameters', [])) for role in roles)} |",
-        f"| 生成可选神秘术 | {sum(bool(role.get('adaptive_skill_groups')) for role in roles)} |",
+        f"| 普通页声明额外卡牌 | {sum('extraCard' in role.get('card_parameters', []) for role in generated)} |",
+        f"| 普通页声明狂想额外卡牌 | {sum(any(key.startswith('euphoriaCard') for key in role.get('card_parameters', [])) for role in generated)} |",
+        f"| 生成可选神秘术 | {sum(bool(role.get('adaptive_skill_groups')) for role in generated)} |",
     ])
     lines.extend([
         "", "## 生成结果", "",
@@ -163,11 +193,20 @@ def render_report(report):
         f"有 {sum(bool(role['media_issues']) for role in generated)} 份文档含媒体待核对项，"
         f"{sum(bool(role['other_issues']) for role in generated)} 份含其他待核对项。", "",
     ])
+    lines.extend(["## 身份核对", "", "同名或共用模型只作为核对线索。匹配字段不建立别名或形态关系。", ""])
     for role in roles:
         if role["status"] == "failed":
             lines.append(f"- {role['name']}（{role['id']}）生成失败，{role['error']}")
         if role["status"] == "placeholder":
-            lines.append(f"- `{role['name']}`（{role['id']}）缺少角色普通页，归为占位。")
+            lines.append(f"- `{role['name']}`（{role['id']}）未实装且无正式名称，归为占位。")
+        if role["status"] == "reference":
+            lines.append(f"- {role['name']}（{role['id']}）未实装，保留独立参考档案。")
+        if role["status"] == "reused":
+            lines.append(f"- {role['name']}（{role['id']}）未实装，缺少 SP 关联、独立档案和语音，复用下列配置，仅留审计。")
+        for match in role["matches"]:
+            indent = "" if role["status"] == "generated" else "  "
+            lines.append(f"{indent}- {role['name']}（{role['id']}）与{match['name']}（{match['id']}）"
+                         f"相同的字段有 {'、'.join(match['fields'])}。")
         if role.get("mechanism_gaps"):
             lines.append(f"- {role['name']}的机制核对项包括{'、'.join(role['mechanism_gaps'])}。")
     return "\n".join(lines) + "\n"

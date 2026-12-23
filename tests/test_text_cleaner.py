@@ -55,6 +55,12 @@ def test_clean_huiji_text_removes_html_and_keeps_display_text():
     assert clean_huiji_text(raw) == "Sonetto\nFoundation member Sonetto"
 
 
+def test_huiji_dialogue_keeps_spoken_angle_brackets_inside_formatting():
+    raw = "汪。<i><出门走走。></i><br>&lt;Where did they go?&gt;<marktop=よみ>語</marktop>"
+    assert clean_huiji_text(raw) == "汪。<出门走走。>\n<Where did they go?>語"
+    assert clean_huiji_text("<자장가><Headonion>") == "<자장가><Headonion>"
+
+
 def test_compact_lines_removes_empty_lines_without_merging_bullets():
     raw = "Identity: Foundation member\n\n\n- Skill: Commandment V\n\n"
     assert compact_lines(raw) == "Identity: Foundation member\n- Skill: Commandment V"

@@ -16,6 +16,8 @@ from src.huiji_rag.build.contracts import (
     MEDIA_DOWNLOAD_RECEIPT_SCHEMA_VERSION,
     REFERENCED_MEDIA_ALLOWLIST_ENTRY_SCHEMA_VERSION,
     canonical_json_bytes,
+    compute_media_id,
+    compute_resource_id,
 )
 
 
@@ -369,7 +371,7 @@ class ResourceDownloader:
     def _is_valid_file(self, path: Path, job: DownloadJob) -> bool:
         if not path.is_file() or path.stat().st_size != job.size:
             return False
-        sha1, sha256 = _file_digests(path)
+        sha1, sha256 = file_digests(path)
         return sha1 == job.sha1 and (
             job.content_sha256 is None or sha256 == job.content_sha256
         )
@@ -383,8 +385,11 @@ class ResourceDownloader:
         if result.status in {"downloaded", "skipped"}:
             target = self._target_path(result.job.local_relpath)
             if target.is_file():
-                actual_sha1, actual_sha256 = _file_digests(target)
+                actual_sha1, actual_sha256 = file_digests(target)
                 actual_size = target.stat().st_size
+        verified = (actual_sha1 == result.job.sha1 and actual_size == result.job.size
+                    and actual_sha256 is not None
+                    and result.job.content_sha256 in (None, actual_sha256))
         record = {
             "schema_version": MEDIA_DOWNLOAD_RECEIPT_SCHEMA_VERSION,
             "allowlist_sha256": self.config.expected_allowlist_sha256,
@@ -392,6 +397,10 @@ class ResourceDownloader:
                 self.config.expected_source_inventory_sha256
             ),
             "resource_id": result.job.resource_id,
+            # Keep the approved job ID even when its hash wasn't known until download.
+            "media_id": compute_media_id(actual_sha1) if verified else None,
+            "content_resource_id": compute_resource_id(actual_sha256) if verified else None,
+            "local_relpath": result.job.local_relpath if verified else None,
             "binding_ids": list(result.job.binding_ids),
             "status": result.status,
             "bytes_written": result.bytes_written,
@@ -404,7 +413,7 @@ class ResourceDownloader:
             handle.write(canonical_json_bytes(record))
 
 
-def _file_digests(path: Path) -> tuple[str, str]:
+def file_digests(path: Path) -> tuple[str, str]:
     sha1 = hashlib.sha1()
     sha256 = hashlib.sha256()
     with path.open("rb") as handle:

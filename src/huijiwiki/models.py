@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from pathlib import PurePosixPath
@@ -104,7 +105,11 @@ class ResourceRecord:
     seen_at: str
 
     def to_json(self) -> dict[str, object]:
-        return asdict(self)
+        # A source ID is available before any download. Never derive it from a file name.
+        row = asdict(self)
+        sha1 = (self.sha1 or "").lower()
+        row["media_id"] = f"media:sha1:{sha1}" if re.fullmatch(r"[0-9a-f]{40}", sha1) else None
+        return row
 
 
 @dataclass(frozen=True)
