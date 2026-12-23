@@ -27,9 +27,15 @@ def review_psychubes(root, out, args):
     build_review(root, out, args.build_name or out.name, args.date.isoformat())
 
 
+def review_timeline(root, out, args):
+    from src.corpus.timeline_review import build_review
+
+    build_review(root, out, args.build_name or out.name, args.date.isoformat())
+
+
 # Only complete domains participate in --all. Reviews are always opt-in.
 BUILDERS = {"character": build_characters}
-REVIEWS = {"psychube": review_psychubes}
+REVIEWS = {"psychube": review_psychubes, "timeline": review_timeline}
 
 
 def main(argv=None):
@@ -50,7 +56,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.review:
         if args.domain not in REVIEWS or args.ids or args.media_index or args.compare_to or args.incremental_from:
-            parser.error("当前仅支持 --domain psychube --review，核对整份心相索引，不接收档案参数")
+            parser.error("核对模式仅支持 " + "、".join(REVIEWS) + "，不接收档案参数")
         jobs = {args.domain: REVIEWS[args.domain]}
     elif args.all:
         if args.ids:

@@ -27,6 +27,8 @@ def make_fixture(target, raw, batch, psych):
         by_file["data_pages.jsonl"].add(row["line"])
     for source in review["sources"].values():
         by_file[source["file"]].add(source["line"])
+    wiki_titles = {r["name"] for r in review["records"] if r["kind"] == "psychube"}
+    title_pattern = re.compile(rb'"title"\s*:\s*("(?:\\.|[^"\\])*")')
 
     item = "Data:Item/1/133120.json"
     module = "模块:Equip/Infobox"
@@ -36,7 +38,10 @@ def make_fixture(target, raw, batch, psych):
         with (raw / file).open("rb") as src, (target / file).open("wb") as dest:
             for number, line in enumerate(src, 1):
                 if number not in lines:
-                    continue
+                    if file != "wikitext.jsonl" or not (title := title_pattern.search(line)):
+                        continue
+                    if json.loads(title[1]) not in wiki_titles:
+                        continue
                 row = json.loads(line)
                 if row["title"] == item:
                     value = json.loads(row["content"])
@@ -86,10 +91,13 @@ def test_full_snapshot_incremental_matches_clean_build():
         assert comparison["unchanged"] == 282
         assert not any(comparison[k] for k in ("changed", "added", "removed"))
         for file in ("relations/entities.jsonl", "relations/links.jsonl", "audit/dependencies.json",
+                     "relations/times.jsonl", "relations/versions.json", "audit/time.md",
                      "audit/verification.json", "audit/character-mechanism-audit.json"):
             assert (inc / file).read_bytes() == (full / file).read_bytes(), file
         main(["--raw-root", str(snapshot), "--output-dir", str(preview), "--domain", "psychube", "--review"])
         old, new = read(psych / "review.json"), read(preview / "review.json")
+        for file in ("relations/times.jsonl", "relations/versions.json", "audit/time.md"):
+            assert (psych / file).read_bytes() == (preview / file).read_bytes(), file
         assert old["records"] == new["records"]
         assert [k for k in old["rules"] if old["rules"][k] != new["rules"][k]] == ["5"]
         assert new["rules"]["5"][-1]["materials"][1]["quantity"] == old["rules"]["5"][-1]["materials"][1]["quantity"] + 1

@@ -6,7 +6,9 @@ from collections import Counter
 from .core.manifest import digest, provenance, publish_manifest, require_empty, write_json
 from .core.snapshot import Snapshot
 from .parsers.psychube import INFOBOX, LIST, PSYCH_MAP, WIKI_PAGES, review_ascension
+from .parsers.versions import VERSION
 from .relations import export_registry, psychube_registry
+from .times import export_times, psychube_times
 
 
 LABELS = {"psychube": "心相", "experience_material": "经验材料",
@@ -20,7 +22,7 @@ def render_review(review):
     stages = sum(by_rule[key] * len(rows) for key, rows in rules.items())
     lines = [
         "# 心相升维材料核对稿", "",
-        "[实体与物品反查](relations/README.md) · [来源依赖](audit/dependencies.json)", "",
+        "[实体与物品反查](relations/README.md) · [日期与版本](audit/time.md) · [来源依赖](audit/dependencies.json)", "",
         f"快照 `{review['source_snapshot']}`，共 {len(records)} 条索引记录。" +
         "，".join(f"{label} {counts[key]} 条" for key, label in LABELS.items()) + "。", "",
         f"按原始稀有度 `rare` 关联 {len(rules)} 组配置，共匹配 {stages} 个升维阶段。强化经验和增幅消耗另计。", "",
@@ -53,19 +55,27 @@ def render_review(review):
 def build_review(root, out, build_name, build_date):
     require_empty(out)
     snapshot = Snapshot(root)
-    snapshot.index("wikitext.jsonl", WIKI_PAGES)
+    titles = {VERSION, *WIKI_PAGES}
+    for identifier in (snapshot.record(PSYCH_MAP) or {}).get("list") or []:
+        page = snapshot.record(f"Data:Psych/{identifier}.json")
+        if page and page.get("name"):
+            titles.add(page["name"])
+    snapshot.index("wikitext.jsonl", titles)
     review = review_ascension(snapshot)
+    registry = psychube_registry(review)
+    times = psychube_times(snapshot, review, registry)
     counts = Counter(r["kind"] for r in review["records"])
     manifest = {
         "schema": "corpus-v2-psychube-review/v1", "scope": "psychube-ascension-review",
         "build": build_name, "date": build_date, "source_snapshot": root.name, "counts": counts,
         "inputs": {name: digest(root / name) for name in ("data_pages.jsonl", "wikitext.jsonl")},
         "generator": provenance(("src/corpus/psychube_review.py",),
-                                "Data:Psych/map.json + Equip/List + Equip/Infobox"),
+                                "Data:Psych/map.json + Equip/List + Equip/Infobox + 心相数据 + Version"),
     }
     out.mkdir(parents=True, exist_ok=True)
     write_json(out / "review.json", review)
     (out / "README.md").write_text(render_review(review), encoding="utf-8", newline="\n")
-    manifest["registry"] = export_registry(psychube_registry(review), out)
+    manifest["registry"] = export_registry(registry, out)
+    manifest["times"] = export_times(snapshot, out, times)
     publish_manifest(out, manifest)
     print("心相升维核对", dict(counts))

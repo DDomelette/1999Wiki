@@ -13,6 +13,8 @@ COMMON_SCRIPTS = (
     "scripts/build_corpus.py", "src/corpus/core/manifest.py", "src/corpus/core/snapshot.py",
     "src/corpus/core/source.py", "src/corpus/parsers/material.py", "src/huiji_rag/source.py",
     "src/corpus/core/registry.py", "src/corpus/relations.py", "src/corpus/parsers/psychube.py",
+    "src/corpus/core/temporal.py", "src/corpus/parsers/versions.py", "src/corpus/parsers/lua.py",
+    "src/corpus/parsers/templates.py", "src/corpus/times.py", "src/huiji_rag/text.py",
     "src/corpus/media_index.py", "src/huiji_rag/build/contracts.py", "src/huijiwiki/resource_downloader.py",
 )
 

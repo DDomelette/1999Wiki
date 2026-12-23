@@ -85,7 +85,11 @@ def test_review_command_preserves_rules_without_publishing_dossiers(tmp_path):
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
     assert manifest["scope"] == "psychube-ascension-review"
     assert set(manifest["artifacts"]) == {"review.json", "README.md", "relations/entities.jsonl",
-                                          "relations/links.jsonl", "relations/README.md", "audit/dependencies.json"}
+                                          "relations/links.jsonl", "relations/README.md", "audit/dependencies.json",
+                                          "relations/times.jsonl", "relations/versions.json", "audit/time.md"}
+    assert manifest["times"]["counts"] == {"psychube": 1, "date_missing": 1, "version_missing": 1}
+    time = json.loads((out / "relations/times.jsonl").read_text(encoding="utf8"))
+    assert time["subject"] == "psych:11" and time["release_date"]["value"] is None
     assert manifest["registry"]["entities"] == {"psychube": 1, "item": 3, "experience_material": 1,
                                                  "amplification_material": 1}
     edges = [json.loads(s) for s in (out / "relations/links.jsonl").read_text(encoding="utf8").splitlines()]

@@ -6,7 +6,6 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
-from datetime import date
 from html import unescape
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -14,9 +13,12 @@ from urllib.parse import unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.corpus.character_media import bind_document
-from src.corpus.core.snapshot import MANIFEST, Snapshot as CorpusSnapshot, file_title
+from src.corpus.core.snapshot import MANIFEST as MANIFEST, Snapshot as CorpusSnapshot, file_title as file_title
+from src.corpus.core.temporal import calendar_date, version_label
 from src.corpus.parsers.material import resolve_material
-from src.huiji_rag.text import clean_huiji_text, split_wikitext_top_level
+from src.corpus.parsers.templates import named_wiki_params, wiki_template_end
+from src.corpus.parsers.versions import VERSION, membership, parse_versions
+from src.huiji_rag.text import clean_huiji_text
 from src.huiji_rag.normalizer import expected_voice_filename
 from src.huiji_rag.source import resolve_raw_snapshot
 
@@ -47,7 +49,7 @@ WEAPONS = "Data:Fight eziozhuangbei.json"
 WEAPON_ICONS = "Data:Fight eziozhuangbei icon.json"
 ABILITIES = "Data:Hero3124 skill talent.json"
 WIKI_SHARED = {
-    "模板:角色数据", MODULE, EXTRA_MODULE, KEY_MAP, "模块:Version", OVERWRITE, ASSASSINS_MODULE, WEAPON_PAGE, ABILITY_PAGE,
+    "模板:角色数据", MODULE, EXTRA_MODULE, KEY_MAP, VERSION, OVERWRITE, ASSASSINS_MODULE, WEAPON_PAGE, ABILITY_PAGE,
 }
 SKILL_TYPE_NAMES = {
     1: "攻击", 2: "攻击", 3: "减益", 4: "增益", 5: "反制", 6: "治疗",
@@ -65,7 +67,6 @@ SKILL_TEMPLATE = re.compile(r"\{\{\s*sk\s*\|\s*([^|{}\n]+?)(?:\|([^|{}\n]+))?\s*
 CHARACTER_TEMPLATE = re.compile(r"\{\{\s*char\s*\|\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILEPATH_TEMPLATE = re.compile(r"\{\{\s*filepath\s*:\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILE_LINK = r"\[\[File:([^|\]]+)(?:\|([^\]]*))?\]\]"
-WIKI_TEMPLATE_BRACES = re.compile(r"\{\{|\}\}")
 LUA_EXTRA_TOKEN = re.compile(
     r"(?P<comment>--(?:\[(?P<comment_pad>=*)\[.*?\](?P=comment_pad)\]|[^\r\n]*))"
     r"""|\[\s*(?:'(?P<single_key>[^']+)'|"(?P<double_key>[^"]+)"|(?P<number_key>\d+))\s*\]\s*="""
@@ -192,28 +193,6 @@ def plain(value):
     text = text.replace("{{!}}", "|")
     text = re.sub(r"【([^】]+)<id:\d+>】", r"【\1】", text)
     return clean_huiji_text(text)
-
-
-def wiki_template_end(text, start):
-    depth = 0
-    for token in WIKI_TEMPLATE_BRACES.finditer(text, start):
-        depth += 1 if token[0] == "{{" else -1
-        if depth == 0:
-            return token.end()
-    return None
-
-
-def named_wiki_params(body, separator):
-    params = {}
-    current_key = None
-    for part in split_wikitext_top_level(body, separator):
-        key, assignment, value = part.partition("=")
-        if assignment and key.strip() and "\n" not in key:
-            current_key = key.strip()
-            params[current_key] = value
-        elif current_key is not None:
-            params[current_key] += separator + part
-    return {key: value.strip() for key, value in params.items()}
 
 
 def wiki_params(content, name):
@@ -904,14 +883,11 @@ class CharacterDocument:
                 self.src.issue(KEY_MAP, f"{table}.{key}", "分类名称未找到")
             return match[1] if match else None
 
-        version_source = self.src.record("模块:Version", wiki=True) or ""
-        version = next((
-            match[1] for block in re.split(r"(?=\{\s*\['编号'\])", version_source)
-            if (roster := re.search(r"\['角色'\]\s*=\s*\{([^}]*)\}", block, re.S))
-            and f"'{self.name}'" in roster[1] and (match := re.search(r"\['编号'\]\s*=\s*'([^']+)'", block))
-        ), "")
+        version_source = self.src.record(VERSION, wiki=True)
+        versions = parse_versions(version_source) if version_source else ()
+        version = membership(versions, "character", self.name)["value"]
         release_date = self.params.get("实装日期")
-        match = re.fullmatch(r"(\d{4})年(\d{1,2})月(\d{1,2})日", release_date or "")
+        released = calendar_date(release_date)
         identity = {
             "id": self.id, "name": self.name, "name_en": self.role["nameEng"],
             "profile_sources": [self.title, self.name], "rarity": self.role["rare"] + 1,
@@ -920,7 +896,7 @@ class CharacterDocument:
             "character_type_id": self.role["heroType"], "character_type": label("hero_type_map", self.role["heroType"]),
             "birthday": self.role.get("roleBirthday"), "gender_id": self.role.get("gender"),
             "is_online": online_flag(self.role),
-            "release_date": date(*map(int, match.groups())).isoformat() if match else None,
+            "release_date": released["value"] if released["precision"] == "day" else None,
             "release_version": version or None, "is_sp": self.role.get("isSP"),
             "original_character_id": self.role.get("oriHeroId") or None,
             "sp_name": self.role.get("spName") or None, "stat_share": self.role.get("statShare"),
@@ -931,7 +907,7 @@ class CharacterDocument:
         }
         date_refs = ([self.param_ref("实装日期")] if release_date else [])
         if version:
-            date_refs.append(self.src.ref("模块:Version", self.name))
+            date_refs.append(self.src.ref(VERSION, self.name))
         identity["source_refs"].extend(date_refs)
         tags = {str(row["id"]): row for row in (self.src.record(BATTLE_TAGS) or {}).values()}
         tag_rows = [
@@ -1011,9 +987,11 @@ class CharacterDocument:
         exchange = entry("兑换说明", plain(self.role["desc2"]), refs=[self.char_ref("$.desc2")])
         result.append(self.with_media(exchange, [asset(f"Item_hero-{self.id}.png", "exchange_icon", "兑换图标")]))
         if release_date or version:
-            version_label = f"{version}版本" if re.fullmatch(r"\d+(?:\.\d+)+", version) else version
             title = "实装日期" if release_date else "版本收录"
-            text = " · ".join(filter(None, [release_date, version_label]))
+            display = release_date
+            if release_date and released["status"] != "ok":
+                display = "待核对（原页填写“" + release_date + "”）"
+            text = " · ".join(filter(None, [display, version_label(version)]))
             result.append(entry(title, text if release_date else f"{text}（原页未填实装日期）", refs=date_refs))
         role_description, role_ref = self.extra_field("role")
         note = self.text_entry("战斗定位", role_description, role_ref) if role_description else entry("战斗定位")

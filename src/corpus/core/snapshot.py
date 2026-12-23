@@ -15,7 +15,7 @@ MANIFEST = "resources_manifest.jsonl"
 
 
 class Snapshot:
-    def __init__(self, root: Path, *, media_locations=None):
+    def __init__(self, root: Path, *, media_locations=None, index_data=True):
         self.root = root
         self.media_catalog = MediaIndex.load(media_locations)
         self.sources = {}
@@ -24,7 +24,8 @@ class Snapshot:
         self.offsets = {}
         self.cache = {}
         self.resources = None
-        self.index("data_pages.jsonl")
+        if index_data:
+            self.index("data_pages.jsonl")
 
     def for_entity(self):
         """Share source indexes while keeping each entity's evidence independent."""

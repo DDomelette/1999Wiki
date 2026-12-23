@@ -17,12 +17,14 @@ from src.corpus.character_reuse import CharacterReuse
 from src.corpus.core.manifest import digest, provenance, publish_manifest, read_baseline, require_empty, write_json
 from src.corpus.core.registry import Registry
 from src.corpus.core.source import references, resolve_path
+from src.corpus.parsers.versions import VERSION, membership, parse_versions
 from src.corpus.relations import add_character, export_registry
+from src.corpus.times import character_time, export_times
 from src.huiji_rag.source import resolve_raw_snapshot
 
 
 SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
-           "scripts/build_huiji_character_corpus.py", "src/huiji_rag/text.py",
+           "scripts/build_huiji_character_corpus.py",
            "src/corpus/character_media.py", "src/corpus/character_reuse.py", "scripts/index_huiji_media.py",
            "src/huiji_rag/normalizer.py")
 INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")
@@ -48,7 +50,7 @@ def check_reference(character, ref):
         if name != character.name or key not in character.wiki_extra:
             raise ValueError(path)
         return "wiki_extra"
-    if title == "模块:Version" and f"'{path}'" not in content:
+    if title == VERSION and (path != character.name or not membership(parse_versions(content), "character", path)["value"]):
         raise ValueError(path)
     return "wiki_sources"
 
@@ -145,6 +147,7 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
     previous = incremental_from or compare_to
     baseline = read_baseline(previous, "characters", selected_ids) if previous else None
     registry = Registry()
+    times = []
     batches = {
         scope: {"counts": Counter(), "documents": [], "pending_by_character": [], "no_release_date": [],
                 "targets": {"euphoria_effect": set(), "reshape_effect": set()}}
@@ -169,6 +172,7 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
             if n.get("kind") in targets:
                 targets[n["kind"]].update(p["to_skill_id"] for p in n["data"]["skill_replacements"])
         identity = doc["character"]
+        times.append(character_time(character, identity, scope))
         if not identity["release_date"]:
             batch["no_release_date"].append(character.id)
         stem = f"{character.id}-{character.name}"
@@ -248,6 +252,7 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
         for scope, key in (("official", "documents"), ("reference", "reference_documents"))
     }
     manifest["registry"] = export_registry(registry, out)
+    manifest["times"] = export_times(snapshot, out, times)
     if reuse is not None:
         manifest["incremental"] = reuse.export(out, exported)
         print("增量核对", manifest["incremental"])
@@ -270,7 +275,7 @@ def write_index(out, manifest, verification):
              f"正式档案 {c['documents']} 份，按原始编号排序。" +
              (f"另有 {len(reference_rows)} 份未实装参考档案，单独列在文末。" if reference_rows else ""), "",
              "[核对记录](audit/review.md) · [战斗标签与角色](audit/character-mechanism-audit.md) · [构建清单](manifest.json)", "",
-             "[实体与物品反查](relations/README.md) · [来源依赖](audit/dependencies.json)" +
+             "[实体与物品反查](relations/README.md) · [日期与版本](audit/time.md) · [来源依赖](audit/dependencies.json)" +
              (" · [增量重建记录](audit/rebuild.json)" if "incremental" in manifest else ""), "",
              f"[正式档案媒体绑定]({media['file']}) · {media['references']:,} 处引用，"
              f"{media['distinct_media']:,} 个不同来源哈希，其中 {media['distinct_local']:,} 项在建表时已核验本地文件。"
