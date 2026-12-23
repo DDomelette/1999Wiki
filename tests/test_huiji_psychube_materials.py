@@ -84,7 +84,16 @@ def test_review_command_preserves_rules_without_publishing_dossiers(tmp_path):
     assert "货币 ×530" in (out / "README.md").read_text(encoding="utf8")
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
     assert manifest["scope"] == "psychube-ascension-review"
-    assert set(manifest["artifacts"]) == {"review.json", "README.md"}
+    assert set(manifest["artifacts"]) == {"review.json", "README.md", "relations/entities.jsonl",
+                                          "relations/links.jsonl", "relations/README.md", "audit/dependencies.json"}
+    assert manifest["registry"]["entities"] == {"psychube": 1, "item": 3, "experience_material": 1,
+                                                 "amplification_material": 1}
+    edges = [json.loads(s) for s in (out / "relations/links.jsonl").read_text(encoding="utf8").splitlines()]
+    assert len(edges) == 4 and all(row["subject"] == "psych:11" for row in edges)
+    assert edges[-1]["object"] == "item:2/8" and edges[-1]["level"] == 24
+    assert edges[-1]["cost_ref"]["path"] == "material_map[4][2].scoreCost"
+    pages = json.loads((out / "audit/dependencies.json").read_text(encoding="utf8"))["pages"]
+    assert next(row["owners"] for row in pages if row["title"] == INFOBOX) == ["psych:11"]
 
 
 @pytest.mark.parametrize("broken", [

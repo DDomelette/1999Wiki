@@ -13,16 +13,18 @@ from scripts.build_huiji_character_document import (
     CHAR_MAP, DOCUMENT_SCHEMA, EXTRA_MODULE, MANIFEST, Snapshot, fields, render_markdown,
 )
 from src.corpus.character_media import export_bindings
+from src.corpus.character_reuse import CharacterReuse
 from src.corpus.core.manifest import digest, provenance, publish_manifest, read_baseline, require_empty, write_json
+from src.corpus.core.registry import Registry
 from src.corpus.core.source import references, resolve_path
+from src.corpus.relations import add_character, export_registry
 from src.huiji_rag.source import resolve_raw_snapshot
 
 
 SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
            "scripts/build_huiji_character_corpus.py", "src/huiji_rag/text.py",
-           "src/corpus/character_media.py", "src/corpus/media_index.py", "scripts/index_huiji_media.py",
-           "src/huiji_rag/normalizer.py",
-           "src/huiji_rag/build/contracts.py", "src/huijiwiki/resource_downloader.py")
+           "src/corpus/character_media.py", "src/corpus/character_reuse.py", "scripts/index_huiji_media.py",
+           "src/huiji_rag/normalizer.py")
 INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")
 
 
@@ -133,11 +135,16 @@ def inventory(snapshot, inputs):
             "outside_roster": [{"source": t, **r} for t, r in records.items() if t not in expected]}
 
 
-def build(root, out, build_name, build_date, *, media_locations=None, selected_ids=None, compare_to=None):
+def build(root, out, build_name, build_date, *, media_locations=None, selected_ids=None,
+          compare_to=None, incremental_from=None):
     require_empty(out)
     if selected_ids is not None:
         selected_ids = sorted(set(selected_ids))
-    baseline = read_baseline(compare_to, "characters", selected_ids) if compare_to else None
+    if compare_to and incremental_from:
+        raise ValueError("增量构建会自动与基准批次对比，请只指定一份基准")
+    previous = incremental_from or compare_to
+    baseline = read_baseline(previous, "characters", selected_ids) if previous else None
+    registry = Registry()
     batches = {
         scope: {"counts": Counter(), "documents": [], "pending_by_character": [], "no_release_date": [],
                 "targets": {"euphoria_effect": set(), "reshape_effect": set()}}
@@ -148,6 +155,7 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
                                     "skip placeholders and reused records")
     if media_locations:
         inputs["media_locations"] = digest(media_locations)
+    reuse = CharacterReuse(incremental_from, baseline, inputs, generator) if incremental_from else None
     snapshot = Snapshot(root, name=None, media_locations=media_locations)
 
     def save(character, doc, md, nodes, summary):
@@ -155,6 +163,7 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
         batch = batches[scope]
         counts, documents, targets = batch["counts"], batch["documents"], batch["targets"]
         checked = validate(character, doc, md, nodes, summary)
+        add_character(registry, doc, character.src, snapshot)
         counts.update(checked)
         for n in nodes:
             if n.get("kind") in targets:
@@ -202,7 +211,7 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
         if len(documents) % 25 == 0:
             print(f"已校验 {len(documents)} 份档案", flush=True)
 
-    report = audit(root, on_document=save, snapshot=snapshot, selected_ids=selected_ids)
+    report = audit(root, on_document=save, snapshot=snapshot, selected_ids=selected_ids, reuse=reuse)
     placeholders = [r["id"] for r in report["roles"] if r["status"] == "placeholder"]
     reused = [r["id"] for r in report["roles"] if r["status"] == "reused"]
     official, reference = batches["official"], batches["reference"]
@@ -238,6 +247,10 @@ def build(root, out, build_name, build_date, *, media_locations=None, selected_i
         scope: export_bindings(out, manifest[key], snapshot.media_catalog, scope=scope)
         for scope, key in (("official", "documents"), ("reference", "reference_documents"))
     }
+    manifest["registry"] = export_registry(registry, out)
+    if reuse is not None:
+        manifest["incremental"] = reuse.export(out, exported)
+        print("增量核对", manifest["incremental"])
     write_index(out, manifest, verification)
     publish_manifest(out, manifest, baseline=baseline)
     print("正式档案", dict(official["counts"]))
@@ -257,6 +270,8 @@ def write_index(out, manifest, verification):
              f"正式档案 {c['documents']} 份，按原始编号排序。" +
              (f"另有 {len(reference_rows)} 份未实装参考档案，单独列在文末。" if reference_rows else ""), "",
              "[核对记录](audit/review.md) · [战斗标签与角色](audit/character-mechanism-audit.md) · [构建清单](manifest.json)", "",
+             "[实体与物品反查](relations/README.md) · [来源依赖](audit/dependencies.json)" +
+             (" · [增量重建记录](audit/rebuild.json)" if "incremental" in manifest else ""), "",
              f"[正式档案媒体绑定]({media['file']}) · {media['references']:,} 处引用，"
              f"{media['distinct_media']:,} 个不同来源哈希，其中 {media['distinct_local']:,} 项在建表时已核验本地文件。"
              "图片和语音标签仅描述用途。查找文件时需要用独立的位置表重新核验。", "",

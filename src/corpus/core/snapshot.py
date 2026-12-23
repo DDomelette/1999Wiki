@@ -1,6 +1,7 @@
 """One snapshot index, with independent evidence and diagnostics per entity."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -18,6 +19,7 @@ class Snapshot:
         self.root = root
         self.media_catalog = MediaIndex.load(media_locations)
         self.sources = {}
+        self.reads = set()
         self.issues = []
         self.offsets = {}
         self.cache = {}
@@ -29,6 +31,7 @@ class Snapshot:
         snapshot = copy(self)
         snapshot.cache = {}
         snapshot.sources = {}
+        snapshot.reads = set()
         snapshot.issues = list(self.issues)
         return snapshot
 
@@ -65,7 +68,7 @@ class Snapshot:
                     continue
                 self.offsets[key] = {
                     "identity": identity, "revision": revision, "digest": digest,
-                    "start": start, "line": number,
+                    "start": start, "line": number, "invalid": row.get("json_valid") is False,
                 }
 
     def issue(self, source, path, message):
@@ -76,6 +79,8 @@ class Snapshot:
     def record(self, title, *, wiki=False, report_missing=True):
         filename = "wikitext.jsonl" if wiki else "data_pages.jsonl"
         key = (filename, title)
+        # Optional lookups matter too. A page missing today can appear in the next snapshot.
+        self.reads.add(key)
         if key in self.cache:
             return self.cache[key]
         location = self.offsets.get(key)
@@ -92,6 +97,8 @@ class Snapshot:
         if row.get("json_valid") is False:
             self.issue(title, "$", "源页的 JSON 校验失败")
             return None
+        if hashlib.sha256(row["content"].encode("utf-8")).hexdigest() != location["digest"]:
+            raise ValueError(f"来源内容与快照摘要不一致 {filename} 第 {location['line']} 行 {title}")
         try:
             content = row["content"] if wiki else json.loads(row["content"])
         except json.JSONDecodeError:

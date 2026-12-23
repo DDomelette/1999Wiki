@@ -71,7 +71,7 @@ def coverage_gaps(character, nodes, section_counts):
     return list(dict.fromkeys(gaps))
 
 
-def audit(root, *, on_document=None, snapshot=None, selected_ids=None):
+def audit(root, *, on_document=None, snapshot=None, selected_ids=None, reuse=None):
     snapshot = snapshot or Snapshot(root, name=None)
     mapping = snapshot.record(CHAR_MAP)["id"]
     scopes = character_scopes(snapshot)
@@ -122,7 +122,9 @@ def audit(root, *, on_document=None, snapshot=None, selected_ids=None):
                 key for key, value in character.params.items()
                 if value and re.fullmatch(r"(?:extraCard|euphoriaCard)\w*", key)
             ]
-            document = character.build()
+            document = reuse(character, scope) if reuse is not None else None
+            if document is None:
+                document = character.build()
             markdown = render_markdown(document)
             nodes = [node for section in document["sections"] for node in entries(section["entries"])]
             issues = document["unresolved"]

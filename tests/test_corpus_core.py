@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 import pytest
@@ -9,7 +10,8 @@ from src.corpus.core.snapshot import Snapshot
 
 def prepare_snapshot(folder):
     folder.mkdir()
-    row = {"title": "Data:Test", "pageid": 1, "revid": 2, "site": "sample", "content_sha256": "abc",
+    row = {"title": "Data:Test", "pageid": 1, "revid": 2, "site": "sample",
+           "content_sha256": hashlib.sha256(b'{"id":1}').hexdigest(),
            "source_url": "", "content": '{"id":1}'}
     lines = [row, {**row, "revid": 1, "content": "null"}]
     (folder / "data_pages.jsonl").write_text("\n".join(map(json.dumps, lines)), encoding="utf8")

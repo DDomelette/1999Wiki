@@ -17,7 +17,8 @@ def build_characters(root, out, args):
     from scripts.build_huiji_character_corpus import build
 
     build(root, out, args.build_name or out.name, args.date.isoformat(),
-          media_locations=args.media_index, selected_ids=args.ids, compare_to=args.compare_to)
+          media_locations=args.media_index, selected_ids=args.ids, compare_to=args.compare_to,
+          incremental_from=args.incremental_from)
 
 
 def review_psychubes(root, out, args):
@@ -41,12 +42,14 @@ def main(argv=None):
     parser.add_argument("--review", action="store_true", help="仅核对来源与规则，支持 " + ", ".join(REVIEWS))
     parser.add_argument("--id", type=int, dest="ids", action="append", help="指定角色编号，可重复")
     parser.add_argument("--media-index", type=Path, help="媒体位置索引")
-    parser.add_argument("--compare-to", type=Path, help="相同选择范围的角色档案基准目录")
+    baseline = parser.add_mutually_exclusive_group()
+    baseline.add_argument("--compare-to", type=Path, help="全量生成后与相同范围的角色档案批次对比")
+    baseline.add_argument("--incremental-from", type=Path, help="从同范围的已校验角色批次复用未变的解析结果并对比")
     parser.add_argument("--build-name")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
     if args.review:
-        if args.domain not in REVIEWS or args.ids or args.media_index or args.compare_to:
+        if args.domain not in REVIEWS or args.ids or args.media_index or args.compare_to or args.incremental_from:
             parser.error("当前仅支持 --domain psychube --review，核对整份心相索引，不接收档案参数")
         jobs = {args.domain: REVIEWS[args.domain]}
     elif args.all:
