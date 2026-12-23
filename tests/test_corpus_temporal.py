@@ -132,6 +132,16 @@ def test_pool_year_comes_from_current_table_only():
     assert next(pool_windows(POOL.replace("5:00", "版本更新后")))["window"]["status"] == "incomplete"
 
 
+def test_spaced_file_cells_and_story_footnotes():
+    for token in ("| [[文件:", "| [[File:"):
+        row, = pool_windows(POOL.replace("|[[File:", token))
+        assert row["window"]["status"] == "ok"
+    for note in ('<ref name="清算"/>', '<ref name="清算">[[章节|清算]]</ref>'):
+        node, = story_clocks(STORY_TEXT.replace("193*暴雨", "193*暴雨" + note))
+        assert node["clocks"]["外界时空反映的年代"]["raw"] == "1978-193*暴雨"
+        assert note in node["raw_time"]
+
+
 def test_timeline_command_selects_latest_revision_and_omits_site_urls(tmp_path):
     root, out = tmp_path / "input", tmp_path / "review"
     root.mkdir()
@@ -146,3 +156,8 @@ def test_timeline_command_selects_latest_revision_and_omits_site_urls(tmp_path):
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
     assert manifest["counts"] == {"activity_ok": 1, "activity_reversed": 1, "pool_ok": 1, "story_mapped": 1}
     assert "https://" not in (out / "sources.json").read_text(encoding="utf8")
+    failed = tmp_path / "unsupported"
+    (root / "wikitext.jsonl").write_text("\n".join(rows[:2]), encoding="utf8")
+    with pytest.raises(SystemExit):
+        main(["--raw-root", str(root), "--output-dir", str(failed), "--domain", "timeline", "--review"])
+    assert not (failed / "manifest.json").exists()

@@ -48,10 +48,10 @@ def pool_windows(text):
     for i, line in enumerate(lines):
         if line.startswith(("{|", "|}", "==")):
             header = None
-        if line.startswith("| colspan="):
+        if re.match(r"\|\s*colspan\s*=", line):
             match = re.search(r"'''(\d{4})年'''", line)
             header = (int(match[1]), i + 1) if match else None
-        if not line.startswith("|[[File:卡池_"):
+        if not re.match(r"\|\s*\[\[(?:File|文件):卡池_", line, re.I):
             continue
         cells = []
         for j in range(i + 1, len(lines)):
@@ -76,6 +76,7 @@ def pool_windows(text):
 
 
 _FONT = re.compile(r"<font\s+color=\s*(#[0-9a-fA-F]{6})>([^<]+)</font>")
+_REF = re.compile(r"<ref\b[^>]*?/\s*>|<ref\b[^>]*>.*?</ref>", re.I | re.S)
 _AXES = ("暴雨纪年", "阿派朗岛纪年", "外界时空反映的年代")
 
 
@@ -88,7 +89,7 @@ def story_clocks(text):
                 legend[match[1].lower()] = axis
     for line, fields in templates(text, "时间轴/节点"):
         raw = fields.get("时间", "")
-        values = [(legend.get(color.lower()), value) for color, value in _FONT.findall(raw)]
+        values = [(legend.get(color.lower()), value) for color, value in _FONT.findall(_REF.sub("", raw))]
         clocks = {}
         if len(values) == 3 and {k for k, v in values} == set(_AXES):
             for axis, value in values:

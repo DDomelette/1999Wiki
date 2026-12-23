@@ -66,6 +66,9 @@ def build_review(root, out, build_name, build_date):
         rows.extend(activity_windows(name, snapshot.record(name, wiki=True) or ""))
     rows.extend(pool_windows(snapshot.record(POOLS, wiki=True) or ""))
     rows.extend(story_clocks(snapshot.record(STORY, wiki=True) or ""))
+    for kind, title in (("pool", POOLS), ("story", STORY)):
+        if not any(row["kind"] == kind for row in rows):
+            raise ValueError(f"{title} 未能解析任何时间记录，请核对快照和页面结构")
     counts = Counter()
     for row in rows:
         if row["kind"] == "story":
