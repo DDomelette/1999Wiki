@@ -15,12 +15,16 @@ from scripts.audit_huiji_character_documents import audit, render_report
 from scripts.build_huiji_character_document import (
     CHAR_MAP, DOCUMENT_SCHEMA, EXTRA_MODULE, MANIFEST, Snapshot, fields, render_markdown,
 )
+from src.corpus.character_media import export_bindings
 from src.huiji_rag.source import resolve_raw_snapshot
 
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
-           "scripts/build_huiji_character_corpus.py", "src/huiji_rag/text.py")
+           "scripts/build_huiji_character_corpus.py", "src/huiji_rag/text.py",
+           "src/corpus/character_media.py", "src/corpus/media_index.py", "scripts/index_huiji_media.py",
+           "src/corpus/parsers/material.py",
+           "src/huiji_rag/build/contracts.py", "src/huijiwiki/resource_downloader.py")
 INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")
 
 
@@ -73,8 +77,8 @@ def check_reference(character, ref):
     source = character.src.sources[title]
     filename = source["file"]
     if filename == MANIFEST:
-        if path != "$.url" or not source["url"]:
-            raise ValueError("媒体地址缺失")
+        if path != "$.sha1" or not re.fullmatch(r"[0-9a-f]{40}", source["sha1"]):
+            raise ValueError("媒体哈希缺失")
         return "media_refs"
     content = character.src.cache[filename, title]
     if filename == "data_pages.jsonl":
@@ -105,6 +109,8 @@ def validate(character, doc, md, nodes, summary):
                 counts[check_reference(character, ref)] += 1
             except (KeyError, IndexError, TypeError, ValueError) as exc:
                 raise ValueError(f"{character.name} 来源路径无效 {ref}") from exc
+    if identity["is_online"] != (summary["scope"] == "official"):
+        raise ValueError(f"{character.name} 实装状态与导出范围不符")
     if identity["original_character_id"] != (role.get("oriHeroId") or None):
         raise ValueError(f"{character.name} 原始角色关系不符")
     if not all(identity[key] is not None for key in ("rarity", "afflatus_id", "damage_type_id", "character_type_id")):
@@ -135,10 +141,8 @@ def validate(character, doc, md, nodes, summary):
                     counts["unverified_definitions"] += 1
         elif kind == "status_reference":
             counts["ambiguous_status_refs"] += 1
-        for group in node.get("media", {}).values():
-            for item in group:
-                if doc["sources"][item["source_ref"]["source"]]["url"] != item["url"]:
-                    raise ValueError(f"{character.name} 媒体源不符")
+    if re.search(r"huiji(?:wiki|static)\.", md, re.I):
+        raise ValueError(f"{character.name} 正文中包含灰机外链")
     if sorted(displayed) != expected_voices:
         raise ValueError(f"{character.name} 语音合并丢失关联")
     for kind in ("euphoria_effect", "reshape_effect"):
@@ -182,21 +186,30 @@ def provenance():
     return {"branch": git("branch", "--show-current"), "commit": git("rev-parse", "HEAD"),
             "dirty": bool(git("status", "--porcelain", "--", *SCRIPTS)),
             "script_hashes": {name: digest(ROOT / name)["sha256"] for name in SCRIPTS},
-            "python_version": platform.python_version(), "selection": "Data:Char/map.json, excluding placeholders"}
+            "python_version": platform.python_version(),
+            "selection": "Data:Char/map.json + isOnline=1, offline references separate, skip placeholders and reused records"}
 
 
-def build(root, out, build_name, build_date):
+def build(root, out, build_name, build_date, *, media_locations=None):
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"请使用空目录，当前目录已有文件 {out}")
     for folder in ("documents/characters", "entities/characters", "audit"):
         (out / folder).mkdir(parents=True, exist_ok=True)
-    counts, documents, pending, missing_dates = Counter(), [], [], []
-    targets = {"euphoria_effect": set(), "reshape_effect": set()}
+    batches = {
+        scope: {"counts": Counter(), "documents": [], "pending_by_character": [], "no_release_date": [],
+                "targets": {"euphoria_effect": set(), "reshape_effect": set()}}
+        for scope in ("official", "reference")
+    }
     inputs = {name: digest(root / name) for name in INPUTS if (root / name).is_file()}
     generator = provenance()
-    snapshot = Snapshot(root, name=None)
+    if media_locations:
+        inputs["media_locations"] = digest(media_locations)
+    snapshot = Snapshot(root, name=None, media_locations=media_locations)
 
     def save(character, doc, md, nodes, summary):
+        scope = summary["scope"]
+        batch = batches[scope]
+        counts, documents, targets = batch["counts"], batch["documents"], batch["targets"]
         checked = validate(character, doc, md, nodes, summary)
         counts.update(checked)
         for n in nodes:
@@ -204,10 +217,15 @@ def build(root, out, build_name, build_date):
                 targets[n["kind"]].update(p["to_skill_id"] for p in n["data"]["skill_replacements"])
         identity = doc["character"]
         if not identity["release_date"]:
-            missing_dates.append(character.id)
+            batch["no_release_date"].append(character.id)
         stem = f"{character.id}-{character.name}"
-        entity = f"entities/characters/{stem}.json"
-        markdown = f"documents/characters/{stem}.md"
+        if scope == "reference":
+            (out / "reference/characters").mkdir(parents=True, exist_ok=True)
+            entity = f"reference/characters/{stem}.json"
+            markdown = f"reference/characters/{stem}.md"
+        else:
+            entity = f"entities/characters/{stem}.json"
+            markdown = f"documents/characters/{stem}.md"
         write_json(out / entity, doc)
         (out / markdown).write_text(md, encoding="utf-8", newline="\n")
         decoded = json.loads((out / entity).read_text(encoding="utf-8"))
@@ -223,11 +241,13 @@ def build(root, out, build_name, build_date):
         counts.update(media)
         counts.update(other=len(other), with_media_issues=int(bool(media)), with_nonmedia_issues=int(bool(other)))
         if media or other:
-            pending.append({"id": character.id, "media": dict(media), "other": other, "files": files})
+            batch["pending_by_character"].append(
+                {"id": character.id, "media": dict(media), "other": other, "files": files}
+            )
         release = next((n["text"] for n in nodes if n["title"] == "实装日期"), None)
         if not release and identity["release_version"]:
             release = f"版本收录 {identity['release_version']}（原页未填实装日期）"
-        documents.append({"id": character.id, "name": character.name, "is_online": summary["is_online"],
+        documents.append({"id": character.id, "name": character.name, "is_online": identity["is_online"],
                           "markdown": markdown, "entity": entity, "release": release, "rarity": identity["rarity"],
                           "media_pending": sum(media.values()), "other_pending": len(other),
                           "data_revision": doc["sources"][character.title]["revision"],
@@ -237,35 +257,54 @@ def build(root, out, build_name, build_date):
 
     report = audit(root, on_document=save, snapshot=snapshot)
     placeholders = [r["id"] for r in report["roles"] if r["status"] == "placeholder"]
-    if not documents or len(documents) + len(placeholders) != len(report["roles"]):
-        raise ValueError("角色索引与生成数量不符")
-    for key, ids in targets.items():
-        counts[key + "_targets"] = len(ids)
-    documents.sort(key=lambda row: row["id"])
-    manifest = {"schema": "corpus-v2-character-build/v2", "build": build_name, "source_snapshot": root.name,
+    reused = [r["id"] for r in report["roles"] if r["status"] == "reused"]
+    official, reference = batches["official"], batches["reference"]
+    exported = [r["id"] for batch in batches.values() for r in batch["documents"]]
+    accounted = sorted(exported + placeholders + reused)
+    if not official["documents"] or accounted != sorted(r["id"] for r in report["roles"]):
+        raise ValueError("角色索引与导出、排除编号不符")
+    for batch in batches.values():
+        for key, ids in batch.pop("targets").items():
+            batch["counts"][key + "_targets"] = len(ids)
+        batch["documents"].sort(key=lambda row: row["id"])
+    manifest = {"schema": "corpus-v2-character-build/v4", "build": build_name, "source_snapshot": root.name,
                 "date": build_date, "scope": "characters", "document_schema": DOCUMENT_SCHEMA,
-                "generator": generator, "inputs": inputs, "counts": counts, "documents": documents,
-                "excluded": {"placeholder": placeholders, "outside_index": report["unmapped_data_pages"]}}
-    verification = {"source_snapshot": root.name, "counts": counts, "placeholder_ids": placeholders,
-                    "unindexed_data_pages": report["unmapped_data_pages"], "no_release_date": missing_dates,
+                "generator": generator, "inputs": inputs, "counts": official["counts"],
+                "documents": official.pop("documents"), "reference_documents": reference.pop("documents"),
+                "reference_counts": reference["counts"],
+                "excluded": {"placeholder": placeholders, "reused": reused,
+                             "outside_index": report["unmapped_data_pages"]}}
+    verification = {"source_snapshot": root.name, "placeholder_ids": placeholders, "reused_ids": reused,
+                    "unindexed_data_pages": report["unmapped_data_pages"],
                     "unmatched_markup": 0, "render_mismatch": 0, "mechanism_gaps": 0,
-                    "invalid_data_paths": 0, "pending_by_character": pending}
+                    "invalid_data_paths": 0, **official, "reference": reference}
     write_json(out / "audit/source-inventory.json", inventory(snapshot, inputs))
     write_json(out / "audit/verification.json", verification)
     write_json(out / "audit/character-mechanism-audit.json", report)
     (out / "audit/character-mechanism-audit.md").write_text(render_report(report), encoding="utf-8", newline="\n")
+    manifest["media"] = {
+        scope: export_bindings(out, manifest[key], snapshot.media_catalog, scope=scope)
+        for scope, key in (("official", "documents"), ("reference", "reference_documents"))
+    }
     write_index(out, manifest, verification)
     manifest["artifacts"] = {p.relative_to(out).as_posix(): digest(p) for p in sorted(out.rglob("*")) if p.is_file()}
     write_json(out / "manifest.json", manifest)
-    print(dict(counts))
+    print("正式档案", dict(official["counts"]))
+    print("未实装参考", dict(reference["counts"]))
 
 
 def write_index(out, manifest, verification):
     c = manifest["counts"]
+    media = manifest["media"]["official"]
+    reference_rows = manifest["reference_documents"]
     header = f"灰机快照 `{manifest['source_snapshot']}` · `{manifest['build']}` · {manifest['date']}"
     index = ["# 角色档案 · 全量目录", "", header, "",
-             f"共 {c['documents']} 份档案，其中实装标记为 1 的有 {c['online']} 份。按原始编号排序。", "",
+             f"正式档案 {c['documents']} 份，按原始编号排序。" +
+             (f"另有 {len(reference_rows)} 份未实装参考档案，单独列在文末。" if reference_rows else ""), "",
              "[核对记录](audit/review.md) · [战斗标签与角色](audit/character-mechanism-audit.md) · [构建清单](manifest.json)", "",
+             f"[正式档案媒体绑定]({media['file']}) · {media['references']:,} 处引用，"
+             f"{media['distinct_media']:,} 个不同来源哈希，其中 {media['distinct_local']:,} 项在建表时已核验本地文件。"
+             "图片和语音标签仅描述用途。查找文件时需要用独立的位置表重新核验。", "",
              "有替换记录的角色可查阅「技能版本补充」。待核对配置的启用条件尚未确认。"
              "JSON 保留全部语音和关联，正文合并相同标题与简中台词。", "",
              "| 编号 | 角色档案 | 星级 | 实装日期与版本 | 原始字段与来源 |", "| ---: | --- | ---: | --- | --- |"]
@@ -274,10 +313,17 @@ def write_index(out, manifest, verification):
         names[row["id"]] = row["name"]
         index.append(f"| {row['id']} | [{row['name']}]({row['markdown']}) | {row['rarity']} 星 | "
                      f"{row['release'] or '原页未填'} | [JSON]({row['entity']}) |")
+    if reference_rows:
+        index.extend(["", "## 未实装参考档案", "", "单独保留供查阅，不计入正式角色、配队或技能统计。", ""])
+        for row in reference_rows:
+            index.append(f"- {row['id']} · [{row['name']}]({row['markdown']}) · [JSON]({row['entity']})")
     review = ["# 角色档案核对记录", "", header, "", "[返回全量目录](../README.md) · [逐人核对数据](verification.json)", "",
-              f"本批 {c['documents']} 对文件经回读、重新渲染和角色索引核对。跳过占位编号 "
-              f"{'、'.join(map(str, verification['placeholder_ids']))}。另有 {len(verification['unindexed_data_pages'])} "
-              "个数字编号页未进入角色索引，见[源数据清单](source-inventory.json)。", "",
+              f"本批 {c['documents']} 份正式档案和 {len(reference_rows)} 份未实装参考档案均已回读并核对来源。"
+              f"跳过占位记录 {len(verification['placeholder_ids'])} 条、复用记录 {len(verification['reused_ids'])} 条，"
+              "见[身份核对](character-mechanism-audit.md#身份核对)。"
+              f"另有 {len(verification['unindexed_data_pages'])} 个数字编号页未进入角色索引，"
+              "见[源数据清单](source-inventory.json)。", "",
+              "以下统计仅包含正式档案。未实装参考档案的校验结果保存在 `verification.json` 的 `reference`。", "",
               f"- 逐项解析 {c['data_refs']:,} 处 JSON 数据路径，检查 Wiki 外层参数和角色补充字段。"
               "模块中的函数名保留为来源说明，未执行 Lua。",
               f"- 狂想和流变分别涉及 {c['euphoria_effect_targets']:,} 和 {c['reshape_effect_targets']} 个去重替换目标，"
@@ -290,6 +336,17 @@ def write_index(out, manifest, verification):
     for row in verification["pending_by_character"]:
         for issue in row["other"]:
             review.append(f"- **{names[row['id']]}** · `{issue['source']}` · `{issue['path']}` · {issue['message']}")
+    review += ["", "## 媒体绑定", "",
+               f"[{media['references']:,} 处媒体引用](../{media['file']})按角色和用途分别记录。"
+               "下表前四个数字列按来源 SHA-1 去重，末列按缺失的源文件名去重。"
+               "旧目录中的对象键尚未验证可读性。", "",
+               "| 类别 | 本地已核验 | 仅旧目录 | 仅来源哈希 | 校验冲突 | 未匹配源文件名 |",
+               "| --- | ---: | ---: | ---: | ---: | ---: |"]
+    for kind, label in (("image", "图片"), ("audio", "语音")):
+        counts = media["distinct_by_type"][kind]
+        review.append(f"| {label} | {counts.get('local_verified', 0):,} | {counts.get('catalog_only', 0):,} | "
+                      f"{counts.get('source_only', 0):,} | {counts.get('conflict', 0):,} | "
+                      f"{counts.get('unmatched', 0):,} |")
     review += ["", "## 资源清单未匹配", "",
                f"涉及 {c['with_media_issues']} 份档案的 {c['audio']:,} 条音频和 {c['image']} 条图片，"
                "未联网检查远端可用性。", "", "| 角色 | 音频 | 图片 | 图片原引用 |", "| --- | ---: | ---: | --- |"]
@@ -306,9 +363,11 @@ def main():
     parser.add_argument("--raw-root", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--build-name")
+    parser.add_argument("--media-index", type=Path, help="独立媒体位置索引，省略时只绑定快照来源哈希")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     args = parser.parse_args()
-    build(resolve_raw_snapshot(args.raw_root), args.output_dir, args.build_name or args.output_dir.name, args.date.isoformat())
+    build(resolve_raw_snapshot(args.raw_root), args.output_dir, args.build_name or args.output_dir.name,
+          args.date.isoformat(), media_locations=args.media_index)
 
 
 if __name__ == "__main__":

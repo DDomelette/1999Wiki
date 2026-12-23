@@ -1,4 +1,5 @@
 import hashlib
+from dataclasses import replace
 from pathlib import PurePosixPath
 
 import pytest
@@ -90,6 +91,10 @@ def test_page_revision_and_resource_records_serialize_expected_fields():
         seen_at="2026-07-02T08:00:00+08:00",
     )
     assert resource.to_json()["download_status"] == "not_downloaded"
+    assert resource.to_json()["media_id"] is None
+    sha1 = hashlib.sha1(b"example").hexdigest()
+    assert replace(resource, sha1=sha1.upper()).to_json()["media_id"] == f"media:sha1:{sha1}"
+    assert replace(resource, sha1=sha1, name="改名.png").to_json()["media_id"] == f"media:sha1:{sha1}"
 
 
 def test_fetch_decision_is_explicit():

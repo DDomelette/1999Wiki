@@ -11,17 +11,20 @@ from copy import copy
 from datetime import date
 from html import unescape
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.corpus.character_media import bind_document
+from src.corpus.media_index import MediaIndex
+from src.corpus.parsers.material import resolve_material
 from src.huiji_rag.text import clean_huiji_text, split_wikitext_top_level
 from src.huiji_rag.normalizer import expected_voice_filename
 from src.huiji_rag.source import resolve_raw_snapshot
 
 
 DEFAULT_CHARACTER = "槲寄生"
-DOCUMENT_SCHEMA = "huiji-character-document/v2"
+DOCUMENT_SCHEMA = "huiji-character-document/v3"
 CHAR_MAP = "Data:Char/map.json"
 MODULE = "模块:Character/Infobox"
 KEY_MAP = "模块:Util/KeyMap"
@@ -83,8 +86,9 @@ EXTRA_STATS = (
 
 
 class Snapshot:
-    def __init__(self, root: Path, name=DEFAULT_CHARACTER):
+    def __init__(self, root: Path, name=DEFAULT_CHARACTER, *, media_locations=None):
         self.root = root
+        self.media_catalog = MediaIndex.load(media_locations)
         self.sources = {}
         self.issues = []
         self.offsets = {}
@@ -199,7 +203,7 @@ class Snapshot:
                 seen_at = row.get("seen_at") or ""
                 if last and last["seen_at"] > seen_at:
                     continue
-                identity = (row.get("url"), row.get("sha1"), row.get("mime"))
+                identity = (row.get("sha1"), row.get("mime"), row.get("size"))
                 if last and last["seen_at"] == seen_at and last["identity"] != identity:
                     last["ambiguous"] = True
                     continue
@@ -207,7 +211,7 @@ class Snapshot:
                     continue
                 catalog[key] = {
                     "title": row["title"], "name": row["name"], "seen_at": seen_at,
-                    "identity": identity, "line": line,
+                    "identity": identity, "line": line, "url": row.get("url"),
                 }
         return catalog
 
@@ -218,21 +222,19 @@ class Snapshot:
             return None
         row = self.resources.get((site, file_title(filename)))
         if not row or row.get("ambiguous"):
-            detail = "存在同时间的冲突链接" if row else "资源清单缺少对应文件"
+            detail = "存在同时间的冲突资源" if row else "资源清单缺少对应文件"
             self.issue(MANIFEST, f"文件.{filename}", detail)
             return None
-        url, sha1, mime = row["identity"]
-        parts = urlsplit(url or "")
-        if parts.scheme not in ("https", "http") or not parts.netloc or not (mime or "").startswith(f"{media_type}/"):
-            self.issue(MANIFEST, f"文件.{filename}", f"资源链接或 {media_type} 类型待核对")
+        sha1, mime, size = row["identity"]
+        if not re.fullmatch(r"[0-9a-fA-F]{40}", sha1 or "") or not (mime or "").startswith(f"{media_type}/"):
+            self.issue(MANIFEST, f"文件.{filename}", f"资源哈希或 {media_type} 类型待核对")
             return None
         title = row["title"]
         self.sources[title] = {
-            "file": MANIFEST, "line": row["line"], "site": site, "url": url, "sha1": sha1,
+            "file": MANIFEST, "line": row["line"], "site": site, "url": row["url"], "sha1": sha1.lower(), "size": size,
             "mime": mime, "seen_at": row["seen_at"],
         }
-        return {"filename": row["name"], "url": url, "mime": mime,
-                "source_ref": self.ref(title, "$.url")}
+        return {"filename": row["name"], "mime": mime, "source_ref": self.ref(title, "$.sha1")}
 
 
 def file_title(filename):
@@ -253,6 +255,71 @@ def badge_label(label, type_name):
 
 def fields(value, delimiter="|"):
     return [part.strip() for part in str(value or "").split(delimiter) if part.strip()]
+
+
+def online_flag(role):
+    value = str(role.get("isOnline"))
+    if value not in ("0", "1"):
+        raise ValueError(f"角色 {role.get('id')} 的实装标记缺失或无法识别")
+    return value == "1"
+
+
+def identity_fields(role):
+    """Only compare non-empty identifiers. A shared name or model alone is inconclusive."""
+    model = next((s.get("spine") for s in role.get("skin") or []
+                  if s.get("id") == role.get("skinId") and role.get("skinId")), None)
+    ultimate = role.get("exSkill")
+    if isinstance(ultimate, dict):
+        ultimate = ultimate.get("id")
+    return {
+        "nameEng": (role.get("nameEng") or "").strip().casefold(),
+        "activeSkill": role.get("activeSkill"),
+        "exSkill": str(ultimate) if ultimate else None,
+        "skin.spine": model,
+    }
+
+
+def character_scopes(snapshot):
+    """Classify map entries before exporting. Never merge two IDs or infer an alias."""
+    roster = snapshot.record(CHAR_MAP)["id"]
+    owners = defaultdict(list)
+    roles = {}
+    for key, name in roster.items():
+        identifier = int(key)
+        title = f"Data:Char/{identifier}.json"
+        role = snapshot.record(title) or {}
+        if role.get("id") != identifier or role.get("name") != name:
+            raise ValueError(f"角色映射与 {title} 的身份不一致")
+        evidence = identity_fields(role)
+        roles[identifier] = role, evidence
+        if online_flag(role):
+            for field, value in evidence.items():
+                if value and value != "0":
+                    owners[field, value].append(identifier)
+
+    scopes = {}
+    for identifier, (role, evidence) in roles.items():
+        matches = defaultdict(list)
+        for field, value in evidence.items():
+            for other in owners.get((field, value), ()):
+                if other != identifier:
+                    matches[other].append(field)
+        if online_flag(role):
+            scope = "official"
+        elif role["name"] == "???":
+            scope = "placeholder"
+        elif (not role.get("isSP") and role.get("oriHeroId") in (None, 0, "0")
+              and not role.get("character_voice") and not role.get("character_data")
+              and any(len(shared) == len(evidence) for shared in matches.values())):
+            scope = "reused"
+        else:
+            scope = "reference"
+        scopes[identifier] = {
+            "scope": scope,
+            "matches": [{"id": other, "name": roster[str(other)], "fields": shared}
+                        for other, shared in sorted(matches.items())],
+        }
+    return scopes
 
 
 def entry(title, text="", *, refs=(), children=(), kind=None, **details):
@@ -385,8 +452,7 @@ class CharacterDocument:
         links = []
         for spec in assets:
             resource = self.src.resource(site, spec["filename"], media_type)
-            if resource:
-                links.append({**spec, **resource})
+            links.append({**spec, **(resource or {})})
         if links:
             media = item.setdefault("media", {})
             media.setdefault("images" if media_type == "image" else "audio", []).extend(links)
@@ -562,21 +628,11 @@ class CharacterDocument:
     def materials(self, raw, source_path):
         items = []
         for code in fields(raw):
-            match = re.fullmatch(r"([12])#(\d+)#(\d+)", code)
-            if not match:
+            material = resolve_material(self.src, code)
+            if material is None:
                 self.src.issue(self.title, source_path, f"样本脚本未识别的消耗引用 {code}")
                 continue
-            kind, identifier, count = match.groups()
-            title = f"Data:Item/{kind}/{identifier}.json"
-            data = self.src.record(title) or {}
-            expected = f"{kind}/{identifier}"
-            if data and str(data.get("id")) != expected:
-                self.src.issue(title, "$.id", f"物品页的 ID 应为 {expected}")
-                data = {}
-            items.append({
-                "type": int(kind), "item_id": int(identifier), "quantity": int(count),
-                "name": data.get("name"), "source_ref": self.src.ref(title, "$.name"),
-            })
+            items.append(material)
         return items
 
     @staticmethod
@@ -1009,7 +1065,7 @@ class CharacterDocument:
             "damage_type_id": self.role["dmgType"], "damage_type": label("dmg_type_map", self.role["dmgType"]),
             "character_type_id": self.role["heroType"], "character_type": label("hero_type_map", self.role["heroType"]),
             "birthday": self.role.get("roleBirthday"), "gender_id": self.role.get("gender"),
-            "is_online": str(self.role["isOnline"]) == "1",
+            "is_online": online_flag(self.role),
             "release_date": date(*map(int, match.groups())).isoformat() if match else None,
             "release_version": version or None, "is_sp": self.role.get("isSP"),
             "original_character_id": self.role.get("oriHeroId") or None,
@@ -1198,7 +1254,8 @@ class CharacterDocument:
                 if skill["character_id"] == self.id and not skill["is_passive"]
             )
             for skill_id in skill_ids:
-                self.with_media(effect, self.skill_card(self.skill(str(skill_id), self.char_ref(f"{path}.desc"))))
+                card = self.skill_card(self.skill(str(skill_id), self.char_ref(f"{path}.desc")))
+                self.with_media(effect, [dict(image, skill_id=skill_id) for image in card])
             materials = self.material_entry("素材", raw.get("consume"), f"{path}.consume")
             children = [effect, materials]
             for key in ("skillGroup1", "skillGroup2", "skillEx", "passiveSkill"):
@@ -1614,10 +1671,26 @@ class CharacterDocument:
         ]
         rows = sorted(enumerate(source_rows),
                       key=lambda row: (row[1]["skins"] or "", row[1]["sortId"]))
+
+        def attach_recordings(item, indices):
+            # One displayed line can represent several events and skins.
+            events = defaultdict(list)
+            for i in indices:
+                if event := source_rows[i].get("eventName"):
+                    events[event].append(i)
+            for event, matched in events.items():
+                skin_ids = sorted({skin for i in matched for skin in (source_rows[i].get("skins") or "").split("#") if skin})
+                self.with_media(item, [
+                    asset(expected_voice_filename(event, language), "voice_recording", label, language=language,
+                          event_name=event, record_indices=matched, skin_ids=skin_ids)
+                    for label, language in PAGE_AUDIO.items()
+                ], media_type="audio")
+
         for index, raw in rows:
             # The page filters identical Simplified Chinese lines with the same title before grouping by clothing.
             key = (raw["name"], re.sub(r"#[0-9.]+\|?", "", raw.get("content") or ""))
             if not key[1]:
+                attach_recordings(records[index], [index])
                 continue
             if key in seen:
                 seen[key]["data"]["record_indices"].append(index)
@@ -1632,12 +1705,9 @@ class CharacterDocument:
                 kind="voice", transcripts=languages, record_indices=[index],
             )
             seen[key] = item
-            if event := raw.get("eventName"):
-                self.with_media(item, [
-                    asset(expected_voice_filename(event, language), "voice_recording", label, language=language)
-                    for label, language in PAGE_AUDIO.items()
-                ], media_type="audio")
             groups[group].append(item)
+        for item in seen.values():
+            attach_recordings(item, item["data"]["record_indices"])
         return records, [entry(group, children=items) for group, items in groups.items()]
 
     def udimo(self):
@@ -1815,13 +1885,9 @@ class CharacterDocument:
             elif block["article"]:
                 article = block["article"].strip()
                 page, _, fragment = article.partition("#")
-                base = self.src.sources[self.name]["url"].split("/wiki/", 1)[0]
-                url = f"{base}/wiki/{quote(page.replace(' ', '_'))}"
-                if fragment:
-                    url += f"#{quote(fragment.replace(' ', '_'))}"
                 label = (block["label"] or article).strip()
                 heading = (block["heading"] or "主条目").strip()
-                rows.append(entry(heading, f"[{label}](<{url}>)", refs=[ref], kind="wiki_cross_reference", link=url))
+                rows.append(entry(heading, label, refs=[ref], kind="wiki_cross_reference", page=page, fragment=fragment))
             else:
                 filename = block[2].replace("{{PAGENAME}}", self.name)
                 link = next((option[5:] for option in fields(block[3]) if option.startswith("link=")), "")
@@ -2024,7 +2090,7 @@ class CharacterDocument:
             sections.insert(5, ("skill-versions", "技能版本补充", versions))
         if special := self.special_mechanisms():
             sections.insert(2, special)
-        return {
+        document = {
             "schema": DOCUMENT_SCHEMA,
             "source_snapshot": self.src.root.name,
             "character": identity,
@@ -2034,11 +2100,15 @@ class CharacterDocument:
             "unresolved": self.src.issues,
             "sources": self.src.sources,
         }
+        bind_document(document, self.src.media_catalog)
+        return document
 
 
 def render_markdown(document):
     char = document["character"]
     lines = [f"# {char['name']} / {char['name_en']}", ""]
+    if char.get("is_online") is False:
+        lines.extend(["> **未实装参考档案** · 当前快照标记为未实装。版本收录和技能配置不代表正式服可用。", ""])
 
     def write_entry(item, indent=0):
         margin = " " * indent
@@ -2053,10 +2123,11 @@ def render_markdown(document):
             lines.append(f"{margin}  {text_line}" if text_line else "")
         for child in item.get("entries", []):
             write_entry(child, indent + 2)
-        for key, title in (("images", "图片链接"), ("audio", "音频链接")):
+        for key, title in (("images", "图片"), ("audio", "音频")):
             links = item.get("media", {}).get(key, [])
-            if links:
-                label_text = " · ".join(f"[{link['label']}](<{link['url']}>)" for link in links)
+            labels = dict.fromkeys(link["label"] for link in links if link.get("source_ref"))
+            if labels:
+                label_text = " · ".join(labels)
                 lines.extend([f"{margin}  - **{title}**", f"{margin}    {label_text}"])
 
     for section in document["sections"]:
@@ -2091,6 +2162,7 @@ def main():
     parser.add_argument("--raw-root", type=Path, required=True,
                         help="具体快照目录，或自动选择最新快照的 huiji 上级目录")
     parser.add_argument("--output-dir", type=Path, required=True, help="角色文档输出目录")
+    parser.add_argument("--media-index", type=Path, help="按内容哈希建立的媒体位置索引")
     parser.add_argument("--character", action="append", metavar="角色名",
                         help=f"指定灰机角色页名称，可重复使用，默认生成{DEFAULT_CHARACTER}")
     args = parser.parse_args()
@@ -2101,16 +2173,28 @@ def main():
     print(f"使用采集快照 {raw_root}", flush=True)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     names = list(dict.fromkeys(args.character or [DEFAULT_CHARACTER]))
-    snapshot = Snapshot(raw_root, names)
+    snapshot = Snapshot(raw_root, names, media_locations=args.media_index)
+    scopes = character_scopes(snapshot)
+    ids = snapshot.record(CHAR_MAP)["name"]
     for name in names:
-        document = CharacterDocument(snapshot.for_character(), name).build()
+        if name not in ids:
+            parser.error(f"角色映射缺少 {name}")
+        scope = scopes[ids[name]]["scope"]
+        if scope in {"placeholder", "reused"}:
+            print(f"跳过 {name}（{ids[name]}），属于占位或复用记录。")
+            continue
+        output = args.output_dir if scope == "official" else args.output_dir / "reference/characters"
+        output.mkdir(parents=True, exist_ok=True)
+        actor = snapshot.for_character()
+        actor.record(f"Data:Char/{ids[name]}.json")
+        document = CharacterDocument(actor, name).build()
         stem = f"{document['character']['id']}-{name}"
         for suffix, text in [
             ("json", json.dumps(document, ensure_ascii=False, indent=2) + "\n"),
             ("md", render_markdown(document)),
         ]:
-            path = args.output_dir / f"{stem}.{suffix}"
-            path.write_text(text, encoding="utf-8")
+            path = output / f"{stem}.{suffix}"
+            path.write_text(text, encoding="utf-8", newline="\n")
             print(path.resolve())
         print(f"{name}生成 {len(document['sections'])} 个栏目，{len(document['unresolved'])} 项待核对。")
 
