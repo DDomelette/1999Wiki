@@ -1,0 +1,75 @@
+"""从同一灰机快照生成正式档案或独立的领域核对稿。"""
+from __future__ import annotations
+
+import argparse
+import sys
+from datetime import date
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from src.corpus.core.manifest import require_empty
+from src.huiji_rag.source import resolve_raw_snapshot
+
+
+def build_characters(root, out, args):
+    from scripts.build_huiji_character_corpus import build
+
+    build(root, out, args.build_name or out.name, args.date.isoformat(),
+          media_locations=args.media_index, selected_ids=args.ids, compare_to=args.compare_to)
+
+
+def review_psychubes(root, out, args):
+    from src.corpus.psychube_review import build_review
+
+    build_review(root, out, args.build_name or out.name, args.date.isoformat())
+
+
+# Only complete domains participate in --all. Reviews are always opt-in.
+BUILDERS = {"character": build_characters}
+REVIEWS = {"psychube": review_psychubes}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--raw-root", type=Path, required=True, help="固定快照或采集根目录")
+    parser.add_argument("--output-dir", type=Path, required=True, help="新建的批次目录或空目录")
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--domain", choices=sorted(BUILDERS.keys() | REVIEWS.keys()))
+    target.add_argument("--all", action="store_true", help="完整档案领域 " + ", ".join(BUILDERS))
+    parser.add_argument("--review", action="store_true", help="仅核对来源与规则，支持 " + ", ".join(REVIEWS))
+    parser.add_argument("--id", type=int, dest="ids", action="append", help="指定角色编号，可重复")
+    parser.add_argument("--media-index", type=Path, help="媒体位置索引")
+    parser.add_argument("--compare-to", type=Path, help="相同选择范围的角色档案基准目录")
+    parser.add_argument("--build-name")
+    parser.add_argument("--date", type=date.fromisoformat, default=date.today())
+    args = parser.parse_args(argv)
+    if args.review:
+        if args.domain not in REVIEWS or args.ids or args.media_index or args.compare_to:
+            parser.error("当前仅支持 --domain psychube --review，核对整份心相索引，不接收档案参数")
+        jobs = {args.domain: REVIEWS[args.domain]}
+    elif args.all:
+        if args.ids:
+            parser.error("指定 --id 时请使用 --domain character")
+        jobs = BUILDERS
+    elif args.domain not in BUILDERS:
+        parser.error(f"{args.domain} 尚未接入完整档案，请显式使用 --review")
+    else:
+        jobs = {args.domain: BUILDERS[args.domain]}
+    try:
+        root = resolve_raw_snapshot(args.raw_root)
+        out = args.output_dir.resolve()
+        if out.is_relative_to(root):
+            raise ValueError("请将加工结果保存在原始快照之外")
+        require_empty(out)
+        for domain, run in jobs.items():
+            destination = out if len(jobs) == 1 else out / domain
+            print(f"{root.name} · {domain} · {destination}", flush=True)
+            run(root, destination, args)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

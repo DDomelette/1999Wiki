@@ -3,7 +3,8 @@ import json
 
 import pytest
 
-from scripts.build_huiji_character_document import Snapshot
+from scripts.build_corpus import main
+from src.corpus.core.snapshot import Snapshot
 from src.corpus.parsers.psychube import INFOBOX, LIST, PSYCH_MAP, WIKI_PAGES, parse_material_map, review_ascension
 
 
@@ -46,7 +47,7 @@ def write_snapshot(folder):
     (folder / "wikitext.jsonl").write_text("\n".join([
         row(INFOBOX, 8, LUA), row(INFOBOX, 6, "obsolete"), row(LIST, 7, "if id < 14 then end"),
     ]), encoding="utf8")
-    source = Snapshot(folder, name=None)
+    source = Snapshot(folder)
     source.index("wikitext.jsonl", WIKI_PAGES)
     return source
 
@@ -71,6 +72,19 @@ def test_snapshot_rules_are_shared_and_traceable(tmp_path):
     assert doc["sources"][INFOBOX]["revision_timestamp"] == "2025-01-03"
     assert doc["sources"][INFOBOX]["fetched_at"] == "2026-02-02"
     assert "source_url" not in json.dumps(doc)
+
+
+def test_review_command_preserves_rules_without_publishing_dossiers(tmp_path):
+    root = tmp_path / "raw"
+    root.mkdir()
+    expected = review_ascension(write_snapshot(root))
+    out = tmp_path / "review"
+    main(["--domain", "psychube", "--review", "--raw-root", str(root), "--output-dir", str(out)])
+    assert json.loads((out / "review.json").read_text(encoding="utf8")) == expected
+    assert "货币 ×530" in (out / "README.md").read_text(encoding="utf8")
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["scope"] == "psychube-ascension-review"
+    assert set(manifest["artifacts"]) == {"review.json", "README.md"}
 
 
 @pytest.mark.parametrize("broken", [

@@ -93,3 +93,12 @@ def test_audit_skips_reused_record_and_limits_battle_tags_to_online(monkeypatch,
     assert report["battle_tag_catalog"][0]["characters"] == ["APPLe"]
     assert [role["status"] for role in report["roles"]] == ["generated", "reused", "reference"]
     assert "复用记录 1 条" in audit_module.render_report(report)
+    emitted.clear()
+    subset = audit_module.audit(tmp_path, snapshot=snapshot, selected_ids=[3029, 3029],
+                                on_document=lambda *args: emitted.append(args[-1]["scope"]))
+    assert emitted == ["reference"]
+    assert subset["selected_ids"] == [3029] and not subset["unmapped_data_pages"]
+    assert "本次选取 1 条记录" in audit_module.render_report(subset)
+    for ids in ([3999], [3028, 999], []):
+        with pytest.raises(ValueError):
+            audit_module.audit(tmp_path, snapshot=snapshot, selected_ids=ids)

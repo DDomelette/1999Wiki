@@ -2,11 +2,8 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
-import platform
 import re
-import subprocess
 from collections import Counter
 from datetime import date
 from pathlib import Path
@@ -16,60 +13,17 @@ from scripts.build_huiji_character_document import (
     CHAR_MAP, DOCUMENT_SCHEMA, EXTRA_MODULE, MANIFEST, Snapshot, fields, render_markdown,
 )
 from src.corpus.character_media import export_bindings
+from src.corpus.core.manifest import digest, provenance, publish_manifest, read_baseline, require_empty, write_json
+from src.corpus.core.source import references, resolve_path
 from src.huiji_rag.source import resolve_raw_snapshot
 
 
-ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
            "scripts/build_huiji_character_corpus.py", "src/huiji_rag/text.py",
            "src/corpus/character_media.py", "src/corpus/media_index.py", "scripts/index_huiji_media.py",
-           "src/corpus/parsers/material.py",
+           "src/huiji_rag/normalizer.py",
            "src/huiji_rag/build/contracts.py", "src/huijiwiki/resource_downloader.py")
 INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return {"bytes": path.stat().st_size, "sha256": hashlib.file_digest(stream, "sha256").hexdigest()}
-
-
-def write_json(path, data):
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-
-
-def resolve_path(value, path):
-    """Resolve the subset of JSONPath used by the character generator, requiring a unique match."""
-    if not path.startswith("$"):
-        raise ValueError(path)
-    pos = 1
-    while pos < len(path):
-        if match := re.match(r"\.([^.\[]+)", path[pos:]):
-            value = value[match[1]]
-            pos += match.end()
-        elif match := re.match(r"\[\?\(@\.(\w+)==(\d+)\)\]", path[pos:]):
-            value, = [row for row in value if str(row.get(match[1])) == match[2]]
-            pos += match.end()
-        elif path[pos] == "[":
-            key, end = json.JSONDecoder().raw_decode(path, pos + 1)
-            if path[end] != "]":
-                raise ValueError(path)
-            value = value[key]
-            pos = end + 1
-        else:
-            raise ValueError(path)
-    return value
-
-
-def references(value):
-    if isinstance(value, list):
-        for child in value:
-            yield from references(child)
-    elif isinstance(value, dict):
-        if "source" in value and "path" in value:
-            yield value
-        else:
-            for child in value.values():
-                yield from references(child)
 
 
 def check_reference(character, ref):
@@ -179,29 +133,19 @@ def inventory(snapshot, inputs):
             "outside_roster": [{"source": t, **r} for t, r in records.items() if t not in expected]}
 
 
-def provenance():
-    def git(*args):
-        return subprocess.check_output(["git", *args], cwd=ROOT, text=True).strip()
-
-    return {"branch": git("branch", "--show-current"), "commit": git("rev-parse", "HEAD"),
-            "dirty": bool(git("status", "--porcelain", "--", *SCRIPTS)),
-            "script_hashes": {name: digest(ROOT / name)["sha256"] for name in SCRIPTS},
-            "python_version": platform.python_version(),
-            "selection": "Data:Char/map.json + isOnline=1, offline references separate, skip placeholders and reused records"}
-
-
-def build(root, out, build_name, build_date, *, media_locations=None):
-    if out.exists() and any(out.iterdir()):
-        raise ValueError(f"请使用空目录，当前目录已有文件 {out}")
-    for folder in ("documents/characters", "entities/characters", "audit"):
-        (out / folder).mkdir(parents=True, exist_ok=True)
+def build(root, out, build_name, build_date, *, media_locations=None, selected_ids=None, compare_to=None):
+    require_empty(out)
+    if selected_ids is not None:
+        selected_ids = sorted(set(selected_ids))
+    baseline = read_baseline(compare_to, "characters", selected_ids) if compare_to else None
     batches = {
         scope: {"counts": Counter(), "documents": [], "pending_by_character": [], "no_release_date": [],
                 "targets": {"euphoria_effect": set(), "reshape_effect": set()}}
         for scope in ("official", "reference")
     }
     inputs = {name: digest(root / name) for name in INPUTS if (root / name).is_file()}
-    generator = provenance()
+    generator = provenance(SCRIPTS, "Data:Char/map.json + isOnline=1, offline references separate, "
+                                    "skip placeholders and reused records")
     if media_locations:
         inputs["media_locations"] = digest(media_locations)
     snapshot = Snapshot(root, name=None, media_locations=media_locations)
@@ -219,13 +163,16 @@ def build(root, out, build_name, build_date, *, media_locations=None):
         if not identity["release_date"]:
             batch["no_release_date"].append(character.id)
         stem = f"{character.id}-{character.name}"
+        if "/" in stem or "\\" in stem:
+            raise ValueError(f"角色档案名包含路径分隔符 {stem}")
         if scope == "reference":
-            (out / "reference/characters").mkdir(parents=True, exist_ok=True)
             entity = f"reference/characters/{stem}.json"
             markdown = f"reference/characters/{stem}.md"
         else:
             entity = f"entities/characters/{stem}.json"
             markdown = f"documents/characters/{stem}.md"
+        for folder in {(out / entity).parent, (out / markdown).parent}:
+            folder.mkdir(parents=True, exist_ok=True)
         write_json(out / entity, doc)
         (out / markdown).write_text(md, encoding="utf-8", newline="\n")
         decoded = json.loads((out / entity).read_text(encoding="utf-8"))
@@ -255,19 +202,23 @@ def build(root, out, build_name, build_date, *, media_locations=None):
         if len(documents) % 25 == 0:
             print(f"已校验 {len(documents)} 份档案", flush=True)
 
-    report = audit(root, on_document=save, snapshot=snapshot)
+    report = audit(root, on_document=save, snapshot=snapshot, selected_ids=selected_ids)
     placeholders = [r["id"] for r in report["roles"] if r["status"] == "placeholder"]
     reused = [r["id"] for r in report["roles"] if r["status"] == "reused"]
     official, reference = batches["official"], batches["reference"]
     exported = [r["id"] for batch in batches.values() for r in batch["documents"]]
     accounted = sorted(exported + placeholders + reused)
-    if not official["documents"] or accounted != sorted(r["id"] for r in report["roles"]):
+    if (not exported or (selected_ids is None and not official["documents"])
+            or accounted != sorted(r["id"] for r in report["roles"])
+            or (selected_ids is not None and sorted(exported) != selected_ids)):
         raise ValueError("角色索引与导出、排除编号不符")
     for batch in batches.values():
+        batch["counts"].setdefault("documents", 0)
         for key, ids in batch.pop("targets").items():
             batch["counts"][key + "_targets"] = len(ids)
         batch["documents"].sort(key=lambda row: row["id"])
     manifest = {"schema": "corpus-v2-character-build/v4", "build": build_name, "source_snapshot": root.name,
+                **({"selected_ids": selected_ids} if selected_ids is not None else {}),
                 "date": build_date, "scope": "characters", "document_schema": DOCUMENT_SCHEMA,
                 "generator": generator, "inputs": inputs, "counts": official["counts"],
                 "documents": official.pop("documents"), "reference_documents": reference.pop("documents"),
@@ -278,6 +229,7 @@ def build(root, out, build_name, build_date, *, media_locations=None):
                     "unindexed_data_pages": report["unmapped_data_pages"],
                     "unmatched_markup": 0, "render_mismatch": 0, "mechanism_gaps": 0,
                     "invalid_data_paths": 0, **official, "reference": reference}
+    (out / "audit").mkdir(parents=True, exist_ok=True)
     write_json(out / "audit/source-inventory.json", inventory(snapshot, inputs))
     write_json(out / "audit/verification.json", verification)
     write_json(out / "audit/character-mechanism-audit.json", report)
@@ -287,8 +239,7 @@ def build(root, out, build_name, build_date, *, media_locations=None):
         for scope, key in (("official", "documents"), ("reference", "reference_documents"))
     }
     write_index(out, manifest, verification)
-    manifest["artifacts"] = {p.relative_to(out).as_posix(): digest(p) for p in sorted(out.rglob("*")) if p.is_file()}
-    write_json(out / "manifest.json", manifest)
+    publish_manifest(out, manifest, baseline=baseline)
     print("正式档案", dict(official["counts"]))
     print("未实装参考", dict(reference["counts"]))
 
@@ -298,7 +249,11 @@ def write_index(out, manifest, verification):
     media = manifest["media"]["official"]
     reference_rows = manifest["reference_documents"]
     header = f"灰机快照 `{manifest['source_snapshot']}` · `{manifest['build']}` · {manifest['date']}"
-    index = ["# 角色档案 · 全量目录", "", header, "",
+    title = "全量目录"
+    if "selected_ids" in manifest:
+        title = "指定编号 " + "、".join(map(str, manifest["selected_ids"]))
+        header += " · 统计仅限本次所选角色"
+    index = [f"# 角色档案 · {title}", "", header, "",
              f"正式档案 {c['documents']} 份，按原始编号排序。" +
              (f"另有 {len(reference_rows)} 份未实装参考档案，单独列在文末。" if reference_rows else ""), "",
              "[核对记录](audit/review.md) · [战斗标签与角色](audit/character-mechanism-audit.md) · [构建清单](manifest.json)", "",
@@ -314,7 +269,9 @@ def write_index(out, manifest, verification):
         index.append(f"| {row['id']} | [{row['name']}]({row['markdown']}) | {row['rarity']} 星 | "
                      f"{row['release'] or '原页未填'} | [JSON]({row['entity']}) |")
     if reference_rows:
-        index.extend(["", "## 未实装参考档案", "", "单独保留供查阅，不计入正式角色、配队或技能统计。", ""])
+        ref_media = manifest["media"]["reference"]
+        index.extend(["", "## 未实装参考档案", "", "单独保留供查阅，不计入正式角色、配队或技能统计。"
+                      f"[参考档案媒体绑定]({ref_media['file']})共 {ref_media['references']:,} 处引用。", ""])
         for row in reference_rows:
             index.append(f"- {row['id']} · [{row['name']}]({row['markdown']}) · [JSON]({row['entity']})")
     review = ["# 角色档案核对记录", "", header, "", "[返回全量目录](../README.md) · [逐人核对数据](verification.json)", "",
@@ -330,8 +287,9 @@ def write_index(out, manifest, verification):
               f"均有技能和效果。补充技能定义 {c['added_definitions']:,} 条，其中 {c['unverified_definitions']} 条尚未确认启用条件。",
               f"- {c['ambiguous_status_refs']} 处同名状态保留候选定义，未强行选取。",
               f"- 语音原始记录 {c['voice_records']:,} 条，正文展示 {c['voice_entries']:,} 条。"
-              "空白简中记录仅保留在 JSON。", "- 原页未提供实装日期的角色有" +
-              "、".join(names[i] for i in verification["no_release_date"]) + "。", "",
+              "空白简中记录仅保留在 JSON。",
+              *(["- 原页未提供实装日期的角色有" + "、".join(names[i] for i in verification["no_release_date"]) + "。"]
+                if verification["no_release_date"] else []), "",
               "## 来源待核对", ""]
     for row in verification["pending_by_character"]:
         for issue in row["other"]:
