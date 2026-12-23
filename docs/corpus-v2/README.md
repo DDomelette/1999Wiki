@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-23 · 阶段 1 在 `codex/corpus-core` 进行。已核对角色、心相与物品的跨表引用，角色支持按来源修订增量解析。
+更新于 2026-12-23 · 阶段 1 在 `codex/corpus-core` 进行。已统一日期与版本表达，核对了角色、心相及活动、卡池和剧情时间样本。下一步用心相档案样本验证媒体绑定、渲染和校验。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -9,11 +9,12 @@
 | 进度 | 内容 | 查阅入口 |
 | --- | --- | --- |
 | 已迁入 | 角色档案导出、19 位角色的三组复核样本、机制审计、两批技能替换切片实验 | [档案与建模备忘](../../temp/character_document_test/res1999_2026120223/README.md) · [角色审计](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.md) |
-| 已生成 | `res1999_2026120223/build-004` 共 139 份正式角色档案和 1 份未实装参考档案。`build-003` 为统一入口的首次构建，`build-002` 是重构基线，`build-001` 保留作历史对照。 | 查看批次下的 `README.md`、`audit/review.md` 和 `audit/comparison.json` |
+| 已生成 | `res1999_2026120223/build-005` 共 139 份正式角色档案和 1 份未实装参考档案。与 `build-004` 相比，282 个档案和媒体文件的内容一致。 | 查看批次下的 `README.md`、`audit/time.md` 和 `audit/comparison.json` |
 | 已核对 | 心相索引中有 128 件心相、5 件经验材料、2 件增幅材料、3 条列表范围外记录。128 件心相均可关联升维配置。 | [心相升维解析](../../src/corpus/parsers/psychube.py) · [共用物品解析](../../src/corpus/parsers/material.py) |
 | 已接入 | 使用统一入口生成角色档案，按编号选择、比对基线或复查心相升维。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
-| 已核查 | 92 件推荐心相和 1 种共用货币在两个领域的身份与来源一致。数据盘 `reviews/cross-domain-004/README.md` 可按心相或物品反查。 | [登记和依赖](../../src/corpus/core/registry.py) · [交叉核对](../../scripts/audit_corpus_relations.py) |
-| 接下来 | 抽取通用日期与版本处理，按真实样本复用渲染、媒体和校验。为完整心相档案核实属性成长、增幅和获取途径。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
+| 已核查 | 92 件推荐心相和 1 种共用货币在两个领域的身份与来源一致。数据盘 `reviews/cross-domain-005/README.md` 可按心相或物品反查。 | [登记和依赖](../../src/corpus/core/registry.py) · [交叉核对](../../scripts/audit_corpus_relations.py) |
+| 已接入 | 33 个版本。角色与心相分开保存实装日期和版本收录。活动、卡池与剧情见 `reviews/timeline-005/README.md`。 | [日期和版本](../../src/corpus/core/temporal.py) · [版本来源](../../src/corpus/parsers/versions.py) · [时间核对](../../src/corpus/timeline_review.py) |
+| 接下来 | 核实心相的属性成长、增幅和获取途径，生成 5～10 件完整 Markdown 与 JSON 样本，再决定哪些渲染、媒体和校验规则适合共用。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
 
 第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
 
@@ -25,9 +26,9 @@
 | --- | --- | --- | --- |
 | 0 角色基线 | [已合并 #15](https://github.com/DDomelette/1999Wiki/pull/15) | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
 | 1 统一处理框架 | 进行中 | `codex/corpus-core` | 用统一入口复现角色基线，兼容旧命令 |
-| 2 心相档案 | 已验证分类和升维 | `codex/corpus-psychube` | 先看 5～10 件样本，再核对全量覆盖 |
+| 2 心相档案 | 已验证分类、升维及版本收录 | `codex/corpus-psychube` | 先看 5～10 件样本，再核对全量覆盖 |
 | 3 材料与物品 | 已共用物品引用解析 | `codex/corpus-material` | 正反向查消耗时数量与条件一致 |
-| 4 其他领域 | 待盘点 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
+| 4 其他领域 | 已抽查时间字段 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
 | 5 切片与关联 | 已有两批替换实验 | `codex/corpus-chunking` | 预览、检索输入及证据对应一致 |
 | 6 本体 | 积累候选规则 | `codex/ontology` | 复杂技能和多版本事实可表达 |
 | 7 知识图谱 | 已有独立实验 | 先评估 `codex/knowledge-graph` | 多跳结果有证据，可增量更新 |
@@ -45,10 +46,37 @@
 - [x] 建立 `scripts/build_corpus.py`，支持指定快照、输出目录、媒体索引、单个编号、单领域或全部已支持的领域，保留旧入口。未接入的领域明确报错。
 - [x] 将快照索引、修订、来源定位、文件哈希和构建清单移到 `src/corpus/core/`。实体共享索引，来源和诊断各自保存。
 - [x] 按稳定来源编号登记角色、心相、材料和货币，核查推荐、原版关联及消耗，保留原始字段。
-- [ ] 按实际调用逐步共用日期与版本表达、媒体绑定、渲染和校验。
+- [x] 统一日期精度、版本编号和时间区间，按领域保留来源、缺项及相对纪年。
+- [ ] 用角色与心相样本逐步共用媒体绑定、渲染和校验。
 - [x] 角色解析与规则独立维护。迁移后逐份比对 Markdown、JSON、正式与参考范围及媒体绑定，记录差异和原因。
 - [x] 为角色构建提供 `--compare-to`，核验基准文件与原清单后，按路径和 SHA-256 对比 Markdown、实体 JSON、参考档案及两份媒体绑定表。目录、审计报告和构建元数据单独保存。
 - [x] 记录页面依赖与缺页，按来源变化增量解析角色。用临时修订快照与同一快照的全量结果核对。
+
+#### 日期与版本 · build-005
+
+角色见 `build-005/audit/time.md`，心相见 `reviews/temporal-psychube/audit/time.md`。两份核对表均可回到同批的结构化记录。心相本轮仍为分类、升维和时间核对稿，完整档案见阶段 2 的规划。
+
+| 文件 | 使用方式 |
+| --- | --- |
+| `relations/times.jsonl` | 按 `subject` 关联实体编号，保留 `scope`。`release_date` 取普通页「实装日期」，`version_membership` 在版本模块的角色或心相栏目中按全名匹配。多版本命中时保留 `candidates`，不自动选第一项。角色 `birthday` 只有月日，2 月 29 日记作 `--02-29`。 |
+| `relations/versions.json` | 两个领域共用同一份版本目录。记录模块修订、原文行号、主题和日期数组。编号保留字符串，`3.10` 与 `3.1` 分开，`S01`、`S02` 保留前导零。模块顺序用于发现异常，不能推定结束日期。 |
+| `audit/dependencies.json` | 从时间记录的 `source_ref.source` 查页面身份、修订、哈希和引用该页的实体。源页修订、抓取、构建日期均不参与游戏日期推算。 |
+
+**问答取值** 告死鸟的实装日期是 `2025-10-09`，收录版本为 `3.1`，而模块为 3.1 记录了 `2025-09-19`。问「哪个版本」和「哪一天」时分别取值。心音墓志铭可回答「收录于 2.8 版本，当前快照未填实装日期」。斯奈德虽收录于 1.0，仍按未实装参考处理。切片按实体编号挂接时间字段，来源和诊断留在元数据中。
+
+**本批覆盖** `模块:Version` 修订 `464742` 共 33 条。140 位角色的生日与收录版本均可定位。139 位正式角色中有 136 位填了实装日期，另三位为《湖边的女人》、纳西索斯和伊芙琳。128 件心相均可定位版本，普通页的实装日期全部为空。模块心相栏另有 7 件材料，按原分类排除。1.7 和 1.8 的模块日期早于 1.6。狩勋女巫红弩箭、格林杜尔的角色页日期为 `2026-09-24`，早于 4.0 的模块日期 `2026-09-26`。上述差异保留原文，等待其他来源核实。
+
+**时间区间与剧情** 数据盘 `reviews/timeline-005/` 有 `README.md`、`timeline.jsonl` 和 `sources.json`。这是对以下三类格式的核对，尚未生成完整活动、卡池或剧情档案。
+
+| 取样范围 | 结果与使用边界 |
+| --- | --- |
+| 活动数据模板 | 335 条默认字段和 5 条 `_gl` 字段分开保存，共 340 个区间。335 个顺序正常，5 个结束时间早于开始时间。只读取起止字段，商店时间、常驻和不定期说明另行处理。 |
+| 征集系统具名卡池行 | 191 行中 184 个区间可比较。7 行保留待核对，其中 3 行以开服或版本更新为条件，2 行跨年未写结束年份，2 行缺年份标题。年标题只在所在表内生效。保留复刻下标、版本标签和行号，未将同名卡池合并。 |
+| 剧情时间线节点 | 56 个节点均按图例区分暴雨纪年、阿派朗岛纪年和外界时空反映的年代。`1999+1` 保留起算年和经过年数，暴雨跨度与模糊年代保留原文。节点只用于定位原文，暂未抽取事件关系。 |
+
+日期保留 `raw`、`value`、`precision`、`status`。未给时区则保留当地钟面时间，未给月日则只记到原有精度。区间仅在 `window.status=ok` 时用于范围筛选，还需限定同一时间语境。`reversed`、`incomplete` 和 `incomparable` 分别表示顺序倒置、端点缺失或无法解析、精度或时区条件不可比。剧情纪年不参与游戏开放时间筛选。
+
+**回归记录** `a0c7e5f` 生成角色与心相批次，`a1ef346` 补齐新版卡池表空格、中文文件前缀及带脚注的剧情字段。核对了三个清单共 308 个文件的大小与哈希。349 项相关测试和 1 项本地快照回归测试通过。增量与全量的时间记录、版本目录和核对表一致，心相升维 `review.json` 与上一批一致。
 
 #### 实体与依赖 · build-004
 
@@ -84,7 +112,7 @@
 
 #### 运行统一入口
 
-从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。心相只开放 `--domain psychube --review`，不计入完整档案的数量。
+从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。心相和时间线核对稿通过 `--review` 单独生成。
 
 ```powershell
 $raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
@@ -92,23 +120,26 @@ $batch = 'D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223'
 $media = 'D:/1999Wiki/data/processed/corpus-v2/media/locations.jsonl'
 
 # 按同一快照和媒体索引复查所有角色
-python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/reviews/full-recheck" --compare-to "$batch/build-004"
+python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/reviews/full-recheck" --compare-to "$batch/build-005"
 
 # 以已登记依赖的批次为基准，自动进行文件对比
-python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/reviews/incremental-recheck" --incremental-from "$batch/build-004"
+python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/reviews/incremental-recheck" --incremental-from "$batch/build-005"
 
 # 也可以省略 --id 生成整个角色领域
 python -B -X utf8 -m scripts.build_corpus --domain character --id 3120 --id 3029 --raw-root $raw --media-index $media --output-dir "$batch/reviews/selected-3120-3029"
 
-# 单独生成升维规则和分类核对稿
+# 单独生成心相分类、升维和时间核对稿
 python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root $raw --output-dir "$batch/reviews/psychube-recheck"
 
+# 活动、卡池和剧情纪年核对稿
+python -B -X utf8 -m scripts.build_corpus --domain timeline --review --raw-root $raw --output-dir "$batch/reviews/timeline-recheck"
+
 # 只读两个已完成批次，先核对快照和输入哈希，再生成交叉核对稿
-python -B -X utf8 -m scripts.audit_corpus_relations --characters "$batch/build-004" --psychubes "$batch/reviews/registry-psychube" --output-dir "$batch/reviews/cross-domain-recheck"
+python -B -X utf8 -m scripts.audit_corpus_relations --characters "$batch/build-005" --psychubes "$batch/reviews/temporal-psychube" --output-dir "$batch/reviews/cross-domain-recheck"
 
 # 可选的本地回归测试，使用本次完整数据和同版本构建的基准
-$env:CORPUS_REGRESSION_BASE = "$batch/build-004"
-$env:CORPUS_REGRESSION_PSYCH = "$batch/reviews/registry-psychube"
+$env:CORPUS_REGRESSION_BASE = "$batch/build-005"
+$env:CORPUS_REGRESSION_PSYCH = "$batch/reviews/temporal-psychube"
 $env:CORPUS_REGRESSION_RAW = $raw
 $env:CORPUS_REGRESSION_MEDIA = $media
 python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
@@ -119,7 +150,8 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 ### 阶段 2 · 心相档案
 
 - [x] 核对心相、经验材料、增幅材料和列表范围外记录，按模块修订解析升维消耗。
-- [ ] 盘点基础属性与成长、强化经验和货币、各级增幅与消耗、来源、实装时间、故事、图片与推荐关系。区分原文、Wiki 推荐和推断。
+- [x] 核对 128 件心相的实装日期字段和收录版本，保留空值。
+- [ ] 盘点基础属性与成长、强化经验和货币、各级增幅与消耗、来源、故事、图片与推荐关系。区分原文、Wiki 推荐和推断。若找到独立实装日期来源，先核实再补充。
 - [ ] 先覆盖低稀有度、无技能、复杂增幅、日期缺失等样本，再核对本快照的 128 件心相。比较相邻增幅，验证角色推荐能回到心相实体。
 
 ### 阶段 3 · 材料与物品
@@ -188,10 +220,10 @@ eval/                        固定题集和验收标准，新增文件需检查
 
 ### 数据盘上的一次构建
 
-快照名标记抓取批次，构建号标记加工批次。游戏实装版本属于实体自身。例如 `3.1版本` 与快照名、构建号分别保存。下图是规划布局，首批只有角色档案、结构化数据、目录、清单和审计结果。
+快照名标记抓取批次，构建号标记加工批次。游戏版本收录与实体实装日期分别保存。下图为规划布局，切片、索引和图谱等目录按后续阶段建立。
 
 ```text
-corpus-v2/<快照名>/build-004/
+corpus-v2/<快照名>/build-005/
 ├── README.md              本批可查阅的档案目录和覆盖范围
 ├── manifest.json          来源修订和哈希、代码提交、规则与格式版本、各类数量及校验结果
 ├── documents/             完整 Markdown 档案，日常查阅从这里开始
@@ -201,7 +233,7 @@ corpus-v2/<快照名>/build-004/
 ├── reference/media/       参考角色单独的绑定表
 ├── chunks/                父块与子块 JSONL，供检索和展开
 ├── chunk_previews/        由同批实际切片渲染的 Markdown 核对稿
-├── relations/             有证据的关系、待核实候选和歧义原因
+├── relations/             实体、引用关系、时间记录 times.jsonl 和版本目录 versions.json
 ├── indexes/               BM25 索引、向量任务及对应集合清单
 ├── graph/                 图谱导出、节点与证据映射
 ├── audit/                 字段覆盖、缺项、异常与版本差异
