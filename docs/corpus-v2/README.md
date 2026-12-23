@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-23 · 阶段 0 收尾。下一步在 `codex/corpus-core` 建立统一入口，用已有角色档案验证兼容性。
+更新于 2026-12-23 · 阶段 0 已合并。阶段 1 在 `codex/corpus-core` 进行，已接入角色档案与心相升维核对。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -9,9 +9,10 @@
 | 进度 | 内容 | 查阅入口 |
 | --- | --- | --- |
 | 已迁入 | 角色档案导出、19 位角色的三组复核样本、机制审计、两批技能替换切片实验 | [档案与建模备忘](../../temp/character_document_test/res1999_2026120223/README.md) · [角色审计](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.md) |
-| 已生成 | `res1999_2026120223/build-002` 共 139 份正式角色档案和 1 份未实装参考档案，有 Markdown、JSON 和独立媒体绑定表。保留 `build-001` 供比对。 | 打开数据盘该批次下的 `README.md` 查看角色目录，`audit/review.md` 查看核对结果 |
+| 已生成 | `res1999_2026120223/build-003` 共 139 份正式角色档案和 1 份未实装参考档案。`build-002` 是重构基线，`build-001` 保留作历史对照。 | 查看批次下的 `README.md`、`audit/review.md` 和 `audit/comparison.json` |
 | 已核对 | 心相索引中有 128 件心相、5 件经验材料、2 件增幅材料、3 条列表范围外记录。128 件心相均可关联升维配置。 | [心相升维解析](../../src/corpus/parsers/psychube.py) · [共用物品解析](../../src/corpus/parsers/material.py) |
-| 接下来 | 先迁移角色构建和校验，再挑选能互相引用的角色、心相和材料样本。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
+| 已接入 | 使用统一入口生成角色档案，按编号选择、比对基线或复查心相升维。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
+| 接下来 | 用实际样本验证依赖追踪，明确来源变化需重建的实体，先与全量结果核对。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
 | 待验证 | 全量生成与增量更新、跨类关联、新检索、图谱查询 | 下文的目录和例题是初步方案 |
 
 第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
@@ -22,8 +23,8 @@
 
 | 阶段 | 当前进度 | 建议分支 | 验收重点 |
 | --- | --- | --- | --- |
-| 0 角色基线 | 收尾 | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
-| 1 统一处理框架 | 已有公共能力 | `codex/corpus-core` | 用统一入口复现角色基线，兼容旧命令 |
+| 0 角色基线 | [已合并 #15](https://github.com/DDomelette/1999Wiki/pull/15) | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
+| 1 统一处理框架 | 进行中 | `codex/corpus-core` | 用统一入口复现角色基线，兼容旧命令 |
 | 2 心相档案 | 已验证分类和升维 | `codex/corpus-psychube` | 先看 5～10 件样本，再核对全量覆盖 |
 | 3 材料与物品 | 已共用物品引用解析 | `codex/corpus-material` | 正反向查消耗时数量与条件一致 |
 | 4 其他领域 | 待盘点 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
@@ -37,14 +38,49 @@
 - [x] 迁入脚本、审计与样本，建立独立工作树、长期记录和数据盘构建目录。
 - [x] 核对角色身份、SP 关系、实装字段、技能分支、替换、洞知和术具，分开正式与未实装参考数据。
 - [x] 保存媒体哈希绑定及原字段证据。以 `build-002` 的 139 份正式和 1 份参考档案作为本轮回归基线。
-- [ ] 在交接记录中补充合并节点与测试结果。
+- [x] [PR #15](https://github.com/DDomelette/1999Wiki/pull/15) 合并到 `main`，提交 `3d30a85`。本地 298 项相关测试通过，PR 无自动检查。合并后文件树与 `ae17ece` 一致，包含 #14 的 `7ad4ba4` 及其样本。
 
 ### 阶段 1 · 统一处理框架
 
-- [ ] 先建立 `scripts/build_corpus.py`，支持指定快照、输出目录、媒体索引、单个编号、单领域或全部已支持的领域，保留旧入口。未接入的领域应明确报错。
-- [ ] 将快照索引、修订与来源定位移到 `src/corpus/core/`。按实际调用逐步共用身份注册、跨表引用、日期与版本表达、媒体绑定、渲染、校验和构建清单。
-- [ ] 角色解析与规则独立维护。迁移后逐份比对 Markdown、JSON、正式与参考范围及媒体绑定，记录差异和原因。
-- [ ] 支持批次对比、依赖追踪和增量更新。验证改动一个物品或模块时，所有受影响实体重新生成，未受影响的档案保持稳定。
+- [x] 建立 `scripts/build_corpus.py`，支持指定快照、输出目录、媒体索引、单个编号、单领域或全部已支持的领域，保留旧入口。未接入的领域明确报错。
+- [x] 将快照索引、修订、来源定位、文件哈希和构建清单移到 `src/corpus/core/`。实体共享索引，来源和诊断各自保存。
+- [ ] 按实际调用逐步共用身份注册、跨表引用、日期与版本表达、媒体绑定、渲染和校验。
+- [x] 角色解析与规则独立维护。迁移后逐份比对 Markdown、JSON、正式与参考范围及媒体绑定，记录差异和原因。
+- [x] 为角色构建提供 `--compare-to`，核验基准文件与原清单后，按路径和 SHA-256 对比 Markdown、实体 JSON、参考档案及两份媒体绑定表。目录、审计报告和构建元数据单独保存。
+- [ ] 支持依赖追踪和增量更新。验证改动一个物品或模块时，所有受影响实体重新生成，未受影响的档案保持稳定。
+
+#### 首次回归 · 2026-12-23
+
+`codex/corpus-core` 的 `0e4faef` 通过 308 项相关测试。使用同一快照与媒体位置索引构建 `build-003`，清单记录的代码工作区干净。复查了清单列出的全部 289 个文件的大小和 SHA-256。
+
+| 核对对象 | 结果 |
+| --- | --- |
+| 相对 `build-002` 的完整档案 | 140 份 Markdown、140 份 JSON 和 2 份媒体表均逐字节相同。角色名单、参考范围、排除项、输入哈希及统计相同。目录和核对报告包含新批次名与日期，新增 `audit/comparison.json`。 |
+| 仅选择 3029 | `reviews/core-reference-3029/` 正式档案 0 份，参考档案 1 份。斯奈德的 Markdown、JSON 和参考媒体表与基线一致。 |
+| 心相核对 | `reviews/core-psychube-ascension/review.json` 与 `reviews/psychube-ascension/review.json` 解析后相同，仍为 128 件心相、384 个升维阶段。 |
+
+两份 `reviews/` 试跑早于代码提交，追溯时使用各自清单中的脚本哈希。相同结果说明迁移保留了已有数据，旧批次的缺项仍在。正式档案里有 53 份含媒体待核对项，5 份有非媒体待核对项，两组可重叠。详见 `audit/verification.json`。
+
+#### 运行统一入口
+
+从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。心相只开放 `--domain psychube --review`，不计入完整档案的数量。
+
+```powershell
+$raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
+$batch = 'D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223'
+$media = 'D:/1999Wiki/data/processed/corpus-v2/media/locations.jsonl'
+
+# 按同一快照和媒体索引复查所有角色
+python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/build-004" --compare-to "$batch/build-002"
+
+# 也可以省略 --id 生成整个角色领域
+python -B -X utf8 -m scripts.build_corpus --domain character --id 3120 --id 3029 --raw-root $raw --media-index $media --output-dir "$batch/reviews/selected-3120-3029"
+
+# 单独生成升维规则和分类核对稿
+python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root $raw --output-dir "$batch/reviews/psychube-recheck"
+```
+
+按编号生成时，身份核对仍使用完整名册，档案和标签统计限定在所选角色内。重复编号只生成一次。占位、复用或索引外编号报错，斯奈德仍进入 `reference/characters/`。完整批次和指定编号批次不能直接互比。成功时最后写入 `manifest.json`，对比结果见 `audit/comparison.json`。发现差异时先核查输入哈希和 `generator.script_hashes`，再看增删及变更清单。
 
 ### 阶段 2 · 心相档案
 
@@ -121,7 +157,7 @@ eval/                        固定题集和验收标准，新增文件需检查
 快照名标记抓取批次，构建号标记加工批次。游戏实装版本属于实体自身。例如 `3.1版本` 与快照名、构建号分别保存。下图是规划布局，首批只有角色档案、结构化数据、目录、清单和审计结果。
 
 ```text
-corpus-v2/<快照名>/build-002/
+corpus-v2/<快照名>/build-003/
 ├── README.md              本批可查阅的档案目录和覆盖范围
 ├── manifest.json          来源修订和哈希、代码提交、规则与格式版本、各类数量及校验结果
 ├── documents/             完整 Markdown 档案，日常查阅从这里开始
@@ -150,7 +186,7 @@ corpus-v2/<快照名>/build-002/
 
 ## 共用入口与领域边界 · 2026-12-23
 
-计划用一个构建入口选择快照、输出批次和要处理的领域。各领域可独立运行，按稳定编号关联。现阶段复用角色生成器的 `Snapshot` 读取快照，角色和心相都已调用 `resolve_material`。统一命令入口和全量心相档案待实现。
+一个构建入口选择快照、批次和处理领域。角色档案与心相核对共用 `src.corpus.core.snapshot.Snapshot` 和 `resolve_material`。角色生成器保留兼容适配，负责角色专用的 Wiki 页面选择。全量心相档案留给阶段 2。
 
 | 共用能力 | 由各领域决定 |
 | --- | --- |
@@ -173,10 +209,10 @@ corpus-v2/<快照名>/build-002/
 
 ```python
 from pathlib import Path
-from scripts.build_huiji_character_document import Snapshot
+from src.corpus.core.snapshot import Snapshot
 from src.corpus.parsers.psychube import WIKI_PAGES, review_ascension
 
-snapshot = Snapshot(Path("D:/1999Wiki/data/huiji/res1999_2026120223"), name=None)
+snapshot = Snapshot(Path("D:/1999Wiki/data/huiji/res1999_2026120223"))
 snapshot.index("wikitext.jsonl", WIKI_PAGES)
 review = review_ascension(snapshot)
 print(len(review["records"]), review["sources"]["模块:Equip/Infobox"]["revision"])
@@ -276,7 +312,7 @@ python -B -X utf8 -m scripts.index_huiji_media --index $locations @roots --find 
 
 ```powershell
 $raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
-$out = 'D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/build-003'
+$out = 'D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/legacy-character-recheck'
 $locations = 'D:/1999Wiki/data/processed/corpus-v2/media/locations.jsonl'
 python -B -X utf8 -m scripts.build_huiji_character_corpus --raw-root $raw --output-dir $out --media-index $locations
 ```
