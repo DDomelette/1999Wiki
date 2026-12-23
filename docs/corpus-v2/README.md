@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-23 · 阶段 0 已合并。阶段 1 在 `codex/corpus-core` 进行，已接入角色档案与心相升维核对。
+更新于 2026-12-23 · 阶段 1 在 `codex/corpus-core` 进行。已核对角色、心相与物品的跨表引用，角色支持按来源修订增量解析。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -9,11 +9,11 @@
 | 进度 | 内容 | 查阅入口 |
 | --- | --- | --- |
 | 已迁入 | 角色档案导出、19 位角色的三组复核样本、机制审计、两批技能替换切片实验 | [档案与建模备忘](../../temp/character_document_test/res1999_2026120223/README.md) · [角色审计](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.md) |
-| 已生成 | `res1999_2026120223/build-003` 共 139 份正式角色档案和 1 份未实装参考档案。`build-002` 是重构基线，`build-001` 保留作历史对照。 | 查看批次下的 `README.md`、`audit/review.md` 和 `audit/comparison.json` |
+| 已生成 | `res1999_2026120223/build-004` 共 139 份正式角色档案和 1 份未实装参考档案。`build-003` 为统一入口的首次构建，`build-002` 是重构基线，`build-001` 保留作历史对照。 | 查看批次下的 `README.md`、`audit/review.md` 和 `audit/comparison.json` |
 | 已核对 | 心相索引中有 128 件心相、5 件经验材料、2 件增幅材料、3 条列表范围外记录。128 件心相均可关联升维配置。 | [心相升维解析](../../src/corpus/parsers/psychube.py) · [共用物品解析](../../src/corpus/parsers/material.py) |
 | 已接入 | 使用统一入口生成角色档案，按编号选择、比对基线或复查心相升维。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
-| 接下来 | 用实际样本验证依赖追踪，明确来源变化需重建的实体，先与全量结果核对。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
-| 待验证 | 全量生成与增量更新、跨类关联、新检索、图谱查询 | 下文的目录和例题是初步方案 |
+| 已核查 | 92 件推荐心相和 1 种共用货币在两个领域的身份与来源一致。数据盘 `reviews/cross-domain-004/README.md` 可按心相或物品反查。 | [登记和依赖](../../src/corpus/core/registry.py) · [交叉核对](../../scripts/audit_corpus_relations.py) |
+| 接下来 | 抽取通用日期与版本处理，按真实样本复用渲染、媒体和校验。为完整心相档案核实属性成长、增幅和获取途径。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
 
 第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
 
@@ -44,10 +44,31 @@
 
 - [x] 建立 `scripts/build_corpus.py`，支持指定快照、输出目录、媒体索引、单个编号、单领域或全部已支持的领域，保留旧入口。未接入的领域明确报错。
 - [x] 将快照索引、修订、来源定位、文件哈希和构建清单移到 `src/corpus/core/`。实体共享索引，来源和诊断各自保存。
-- [ ] 按实际调用逐步共用身份注册、跨表引用、日期与版本表达、媒体绑定、渲染和校验。
+- [x] 按稳定来源编号登记角色、心相、材料和货币，核查推荐、原版关联及消耗，保留原始字段。
+- [ ] 按实际调用逐步共用日期与版本表达、媒体绑定、渲染和校验。
 - [x] 角色解析与规则独立维护。迁移后逐份比对 Markdown、JSON、正式与参考范围及媒体绑定，记录差异和原因。
 - [x] 为角色构建提供 `--compare-to`，核验基准文件与原清单后，按路径和 SHA-256 对比 Markdown、实体 JSON、参考档案及两份媒体绑定表。目录、审计报告和构建元数据单独保存。
-- [ ] 支持依赖追踪和增量更新。验证改动一个物品或模块时，所有受影响实体重新生成，未受影响的档案保持稳定。
+- [x] 记录页面依赖与缺页，按来源变化增量解析角色。用临时修订快照与同一快照的全量结果核对。
+
+#### 实体与依赖 · build-004
+
+`1dcb009` 对同一快照生成了 `build-004` 和 `reviews/registry-psychube`。角色的 282 个档案和媒体文件与 `build-003` 相同。核对了两个清单的 293 和 6 个输出文件的大小与 SHA-256。新增表单独存放，保持档案正文不变。
+
+| 每批文件 | 用法 |
+| --- | --- |
+| `relations/entities.jsonl` | `character:3120`、`psych:1548`、`item:2/3` 分别按角色、心相源表、物品类型和编号定位。名称供阅读。`kind` 单独区分心相、经验材料和增幅材料。相同名称不合并，SP 保留独立编号。 |
+| `relations/links.jsonl` | `recommends` 取角色的 `equipRec`，`original_character` 取 `oriHeroId`。`consumes` 按实际阶段记录数量及来源，包含章节和父级标题或升维等级。数量属于具体关系。 |
+| `relations/README.md` | 只统计该批次的关系。角色侧按 `scope` 分开正式和参考档案。跨领域合计查看 `reviews/cross-domain-004/README.md`。 |
+| `audit/dependencies.json` | 由文件及标题反查直接读取者。依据站点、页号、修订和内容哈希判断变化。`version` 为空表示读取过但未找到，后续出现时需要重建。媒体清单及位置表按整表哈希判定。 |
+| `audit/rebuild.json` | 仅增量模式生成，列出复用、重建、移除的角色、变动页和全局原因。按每批新目录写出全套成果，保留基准目录。 |
+
+**核对结果** 角色侧登记 140 位角色、92 件推荐心相和 212 种物品。95 位正式角色有 129 条推荐，另有 2 条 SP 原版关联。正式角色有 12,279 条消耗记录，斯奈德另有 78 条。心相侧有 768 条升维消耗，分别记录每个阶段的偏振和货币。两批合并去重后共 490 个实体，其中 93 个编号在两边都出现。共用的「利齿子儿」关联 139 位正式角色、1 位参考角色和 128 件心相。收录范围只涵盖本次实际引用和心相索引，不代表完整的物品目录。
+
+**推荐和来源依赖的区别** 诺谛卡推荐「心音墓志铭」，角色正文读取该心相的数据页来展示增幅说明。升维消耗来自 `模块:Equip/Infobox`，只有心相核对稿使用该模块。仅修改升维配置时无需重新解析诺谛卡。角色依赖表记录 8,250 个来源页查找，其中有 9 个技能页缺失，涉及曲娘、葛天、珐琅眼、回声谣。原始缺项继续保留，不能据此断言对应技能不存在。
+
+**增量的边界** 使用 `--incremental-from` 时先检查同范围基准的档案、媒体表和依赖表。脚本哈希、媒体清单或位置索引变化时保守地全量解析，缺少依赖表的旧批次也会重新解析。校验不通过则停止。即使复用了解析结果，仍需扫描当前快照、更新来源行号与采集信息、重新渲染并校验。快照名或行号变化会改变输出字节。因此 `audit/comparison.json` 里的变更文件数和重新解析的角色数可能不同。心相升维目前按完整核对稿重算。
+
+**回归验证** 318 项相关测试通过，另有 1 项[本地快照对照测试](../../tests/test_corpus_snapshot_rebuild.py)通过。测试在临时副本中修改「诺谛卡的造像」的名称和升维模块内一个稀有度组的货币消耗。只有诺谛卡重新解析，另 139 份复用。128 件心相中有 74 件的升维消耗改变。对同一临时快照做全量构建，282 个档案和媒体文件、两张关系表、依赖表和审计数据均与增量结果一致。
 
 #### 首次回归 · 2026-12-23
 
@@ -71,13 +92,26 @@ $batch = 'D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223'
 $media = 'D:/1999Wiki/data/processed/corpus-v2/media/locations.jsonl'
 
 # 按同一快照和媒体索引复查所有角色
-python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/build-004" --compare-to "$batch/build-002"
+python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/reviews/full-recheck" --compare-to "$batch/build-004"
+
+# 以已登记依赖的批次为基准，自动进行文件对比
+python -B -X utf8 -m scripts.build_corpus --all --raw-root $raw --media-index $media --output-dir "$batch/reviews/incremental-recheck" --incremental-from "$batch/build-004"
 
 # 也可以省略 --id 生成整个角色领域
 python -B -X utf8 -m scripts.build_corpus --domain character --id 3120 --id 3029 --raw-root $raw --media-index $media --output-dir "$batch/reviews/selected-3120-3029"
 
 # 单独生成升维规则和分类核对稿
 python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root $raw --output-dir "$batch/reviews/psychube-recheck"
+
+# 只读两个已完成批次，先核对快照和输入哈希，再生成交叉核对稿
+python -B -X utf8 -m scripts.audit_corpus_relations --characters "$batch/build-004" --psychubes "$batch/reviews/registry-psychube" --output-dir "$batch/reviews/cross-domain-recheck"
+
+# 可选的本地回归测试，使用本次完整数据和同版本构建的基准
+$env:CORPUS_REGRESSION_BASE = "$batch/build-004"
+$env:CORPUS_REGRESSION_PSYCH = "$batch/reviews/registry-psychube"
+$env:CORPUS_REGRESSION_RAW = $raw
+$env:CORPUS_REGRESSION_MEDIA = $media
+python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 ```
 
 按编号生成时，身份核对仍使用完整名册，档案和标签统计限定在所选角色内。重复编号只生成一次。占位、复用或索引外编号报错，斯奈德仍进入 `reference/characters/`。完整批次和指定编号批次不能直接互比。成功时最后写入 `manifest.json`，对比结果见 `audit/comparison.json`。发现差异时先核查输入哈希和 `generator.script_hashes`，再看增删及变更清单。
@@ -157,7 +191,7 @@ eval/                        固定题集和验收标准，新增文件需检查
 快照名标记抓取批次，构建号标记加工批次。游戏实装版本属于实体自身。例如 `3.1版本` 与快照名、构建号分别保存。下图是规划布局，首批只有角色档案、结构化数据、目录、清单和审计结果。
 
 ```text
-corpus-v2/<快照名>/build-003/
+corpus-v2/<快照名>/build-004/
 ├── README.md              本批可查阅的档案目录和覆盖范围
 ├── manifest.json          来源修订和哈希、代码提交、规则与格式版本、各类数量及校验结果
 ├── documents/             完整 Markdown 档案，日常查阅从这里开始
