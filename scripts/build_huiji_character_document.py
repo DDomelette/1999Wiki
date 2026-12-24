@@ -12,7 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.corpus.dossier_media import bind_document
+from src.corpus.dossier_media import asset, bind_document, item_images, material_images, with_media
 from src.corpus.parsers.effects import STATUS_TEMPLATE as STATUS_TEMPLATE
 from src.corpus.parsers.effects import BUFF_TYPES, STATUSES, entry, fields, plain, status_notes
 from src.corpus.core.snapshot import MANIFEST as MANIFEST, Snapshot as CorpusSnapshot, file_title as file_title
@@ -96,10 +96,6 @@ class Snapshot(CorpusSnapshot):
         if self.resources is None:
             self.resources = self.media_index()
         return self.for_entity()
-
-
-def asset(filename, role, label, **details):
-    return {"filename": filename, "role": role, "label": label, **details}
 
 
 def badge_label(label, type_name):
@@ -257,25 +253,9 @@ class CharacterDocument:
         return self.extra.get(key), self.src.ref(EXTRA, f"$.{self.name}.{key}")
 
     def with_media(self, item, assets, *, media_type="image"):
-        site = self.src.sources[self.title]["site"]
-        links = []
-        for spec in assets:
-            resource = self.src.resource(site, spec["filename"], media_type)
-            links.append({**spec, **(resource or {})})
-        if links:
-            media = item.setdefault("media", {})
-            media.setdefault("images" if media_type == "image" else "audio", []).extend(links)
-        return item
+        return with_media(self.src, self.title, item, assets, media_type=media_type)
 
-    @staticmethod
-    def item_images(data, prefix, *, label=None, **details):
-        name = label or data["name"]
-        if not data.get("icon"):
-            return []
-        return [
-            asset(f"bgequip{(data.get('rare') or 0) + 1}.png", "item_frame", f"{name}底框", **details),
-            asset(f"{prefix}{data['icon']}.png", "item_icon", name, **details),
-        ]
+    item_images = staticmethod(item_images)
 
     def status_notes(self, raw, status_code=None):
         return status_notes(self.src, self.statuses, self.buff_types, raw, status_code)
@@ -427,8 +407,7 @@ class CharacterDocument:
             record = self.src.record(material["source_ref"]["source"])
             if not record or str(record.get("id")) != f"{kind}/{identifier}":
                 continue
-            images.extend(self.item_images(record, "Item-" if kind == 1 else "currencyItem-",
-                                           item_type=kind, item_id=identifier))
+            images.extend(material_images(record, kind, identifier))
         return self.with_media(item, images)
 
     def skill(self, skill_id, link_ref, *, embedded=True, label="神秘术"):

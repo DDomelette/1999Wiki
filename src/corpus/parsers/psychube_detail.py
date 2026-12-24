@@ -8,6 +8,8 @@ from .lua import tokens
 from .psychube import INFOBOX, LIST, PSYCH_MAP
 from .templates import templates
 from ..core.registry import entity_id
+from ..core.source import resolve_path
+from ..dossier_media import asset, with_media
 
 
 TAGS = "Data:Equip tag.json"
@@ -87,8 +89,7 @@ def profile(source, data, title):
             for key in fields(data["tag"], "#")]
     result = {"id": data["id"], "name": data["name"], "name_en": data["name_en"],
               "stars": data["rare"] + 1, "limited_label": data["upperLimit"] > 0, "tags": tags,
-              "raw": {k: v for k, v in data.items() if k not in
-                      {"equip_skill", "equip_strengthen", "equip_break_attr", "desc", "sources"}},
+              "raw": data, "entity_id": entity_id("psych", data["id"]),
               "source_refs": [source.ref(title, "$"), source.ref(PSYCH_MAP, "$.list"),
                               source.ref(INFOBOX, "generateRareInfo"), source.ref(LIST, "data-rare")]}
     key = str(data["id"])
@@ -100,6 +101,24 @@ def profile(source, data, title):
         result["linked_character"] = {
             "id": data["characterId"], "name": role, "source_ref": source.ref(title, "$.characterId")}
     return result
+
+
+def _related_statuses(source, statuses, buff_types, notes):
+    """Expand only one hop. A definition can refer to itself or to a mutually exclusive effect."""
+    related = {}
+    direct = {node["data"]["status_id"] for node in notes if node["kind"] == "status"}
+    for node in notes:
+        if node["kind"] != "status":
+            continue
+        ref = node["source_refs"][0]
+        definition = resolve_path(statuses, ref["path"])
+        for child in status_notes(source, statuses, buff_types, definition["desc"]):
+            if child["kind"] != "status" or child["data"]["status_id"] in direct:
+                continue
+            link = related.setdefault(child["data"]["status_id"], {**child, "referenced_by": []})
+            link["referenced_by"].append({"title": node["title"], "status_id": node["data"]["status_id"],
+                                          "source_ref": ref})
+    return list(related.values())
 
 
 def amplification(source, data, title, psych_names, materials):
@@ -117,14 +136,15 @@ def amplification(source, data, title, psych_names, materials):
         names = list(templates_by_name)
         effects.append({"level": skill["skillLv"], "skill_id": skill["skill"], "text": plain(raw),
                         "raw": raw, "terms": names, "source_ref": source.ref(title, path + ".baseDesc"),
-                        "level_ref": source.ref(title, path + ".skillLv")})
+                        "level_ref": source.ref(title, path + ".skillLv"),
+                        "record_ref": source.ref(title, path)})
         if skill.get("baseDesc2"):
             secondary.append({"level": skill["skillLv"], "raw": skill["baseDesc2"],
                               "source_ref": source.ref(title, path + ".baseDesc2")})
         for name in names:
             if name in psych_names and name != data["name"]:
                 mentions.setdefault(name, []).append(index + 1)
-    notes, available = [], []
+    notes, available, related = [], [], []
     if effects:
         statuses, buff_types = source.record(STATUSES) or {}, source.record(BUFF_TYPES) or {}
         # Preserve the exact term, including any <id:...> qualifier, until it is resolved.
@@ -132,12 +152,14 @@ def amplification(source, data, title, psych_names, materials):
             levels = [effect["level"] for effect in effects if term in effect["terms"]]
             for note in status_notes(source, statuses, buff_types, template):
                 notes.append({**note, "levels": levels})
+        related = _related_statuses(source, statuses, buff_types, notes)
         explicit = str(data["useSpRefine"])
         for item in materials:
             direct = explicit == str(item["id"])
             if not direct and "可使任意心相增幅等级提升" not in item["useDesc"]:
                 continue
-            available.append({"id": item["id"], "name": item["name"], "description": plain(item["useDesc"]),
+            available.append({"id": item["id"], "entity_id": entity_id("psych", item["id"]),
+                              "name": item["name"], "description": plain(item["useDesc"]),
                               "via": "useSpRefine" if direct else "useDesc",
                               "source_ref": source.ref(f"Data:Psych/{item['id']}.json", "$.useDesc"),
                               **({"field_ref": source.ref(title, "$.useSpRefine")} if direct else {})})
@@ -150,7 +172,7 @@ def amplification(source, data, title, psych_names, materials):
                         "wording_changed": not same, "values_before": VALUE.findall(before["raw"]),
                         "values_after": VALUE.findall(after["raw"])})
     return {"name": data["skillName"], "effects": effects, "changes": changes,
-            "statuses": notes, "materials": available,
+            "statuses": notes, "related_statuses": related, "materials": available,
             "mentions": [{"id": psych_names[name], "name": name, "levels": levels}
                          for name, levels in mentions.items()],
             "unverified_baseDesc2": secondary, "display_ref": source.ref(INFOBOX, "generateAmplify.baseDesc")}
@@ -181,9 +203,6 @@ def artwork(source, data, title):
     specs = [("psychube_cover", "心相立绘", f"Equipment_suit-{icon}.png"),
              ("item_icon", "心相图标", f"Equipment_icon-{icon}.png")]
     specs.extend(("psychube_gallery", f"画廊尺寸 {i}", f"Handbook_equip{i}-{icon}{i}.png") for i in range(1, 5))
-    images = []
-    for role, label, filename in specs:
-        resource = source.resource(source.sources[title]["site"], filename, "image")
-        images.append({"role": role, "label": label, "filename": filename, **(resource or {})})
-    return {"title": data["name"], "data": {"psych_id": data["id"]}, "media": {"images": images},
+    node = {"title": data["name"], "data": {"psych_id": data["id"]},
             "source_refs": [source.ref(title, "$.icon"), source.ref(INFOBOX, "generateExtraImg")]}
+    return with_media(source, title, node, [asset(filename, role, label) for role, label, filename in specs])

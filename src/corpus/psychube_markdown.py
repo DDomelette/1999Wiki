@@ -4,6 +4,19 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+from .dossier_media import document_images
+
+
+def material_stem(key, name):
+    return key.replace(":", "-").replace("/", "-") + "-" + name
+
+
+def _material_label(item, reader):
+    if not reader or "entity_id" not in item:
+        return item["name"]
+    stem = material_stem(item["entity_id"], item["name"])
+    return f"[{item['name']}](../materials/{stem}.md)"
+
 
 def _media_summary(counts):
     labels = {"local_verified": "命中本地索引", "source_only": "仅有来源哈希", "catalog_only": "仅有对象记录",
@@ -73,9 +86,11 @@ def _growth(doc, *, reader):
     materials = []
     for stage in doc["ascensions"]:
         item, coin = stage["materials"]
-        materials.append((f"{stage['level']} 级", f"{item['name']} ×{item['quantity']}", coin["quantity"]))
+        label = _material_label(item, reader)
+        materials.append((f"{stage['level']} 级", f"{label} ×{item['quantity']}", coin["quantity"]))
     if reader:
-        lines += _table(["升维等级", "升维材料", "利齿子儿"],
+        currency = doc["ascensions"][0]["materials"][1]
+        lines += _table(["升维等级", "升维材料", _material_label(currency, reader)],
                         ([level, item, f"{coin:,}"] for level, item, coin in materials))
     else:
         lines.extend(f"{name} {level}升维消耗{item}、{coin} 利齿子儿。" for level, item, coin in materials)
@@ -120,10 +135,15 @@ def _amplify(doc, *, reader):
             result.extend([f"### {doc['psychube']['name']} · 增幅 {level}", "", text, ""])
             for note, _ in notes:
                 result.extend([f"**{note['title']}**　{_text(note['text'])}", ""])
+    if reader and amp.get("related_statuses"):
+        result.extend(["### 状态说明中提及的机制", ""])
+        for note in amp["related_statuses"]:
+            parents = "、".join(r["title"] for r in note["referenced_by"])
+            result.extend([f"**{note['title']}**（见{parents}）　{_text(note['text'])}", ""])
     if amp["materials"]:
         result.extend(["### 增幅材料", ""])
         for item in amp["materials"]:
-            result.extend([f"**{item['name']}**　{item['description']}", ""])
+            result.extend([f"**{_material_label(item, reader)}**　{item['description']}", ""])
     return result
 
 
@@ -160,10 +180,9 @@ def render_body(doc):
     return "\n".join(_content(doc, reader=False))
 
 
-def render_dossier(doc, *, previews=None):
-    identity = doc["psychube"]
-    lines = _content(doc, reader=True)
-    images = doc["art"]["media"]["images"]
+def _images(doc, previews):
+    lines = []
+    images = list(document_images(doc))
     if images:
         previews = previews or {}
         linked, missing = [], []
@@ -182,14 +201,54 @@ def render_dossier(doc, *, previews=None):
         if linked:
             lines.extend([" · ".join(linked), ""])
         if missing:
-            lines.extend(["**暂无本地预览**　" + " · ".join(missing), ""])
+            lines.extend(["**暂无本地预览**　" + " · ".join(dict.fromkeys(missing)), ""])
+    return lines
+
+
+def _material_profile(doc):
+    info = doc["material"]
+    title = " / ".join(filter(None, (info["name"], info["name_en"])))
+    lines = [f"# {title}", ""]
+    profile = next(s["entries"] for s in doc["sections"] if s["key"] == "profile")
+    for node in profile:
+        if node["text"] and node["kind"] != "acquisition":
+            label = "用途" if node["kind"] == info["kind"] else node["title"]
+            lines += [f"## {label}", "", _text(node["text"]), ""]
+    sources = [node["text"] for node in profile if node["kind"] == "acquisition"]
+    if sources:
+        lines += ["## 获取途径", "", "、".join(sources), ""]
+    return lines
+
+
+def render_material_body(doc):
+    """The reverse look-up is scoped to a build. Consumption facts belong to their consumers."""
+    return "\n".join(_material_profile(doc))
+
+
+def render_material(doc, *, previews=None):
+    section = next(s for s in doc["sections"] if s["key"] == "used_by")
+    lines = [*_material_profile(doc), "## " + section["title"], ""]
+    uses = {}
+    for node in section["entries"]:
+        identifier = node["data"]["subject"].split(":")[1]
+        link = f"[{node['title']}](../psychubes/{identifier}-{node['title']}.md)"
+        uses.setdefault(link, []).append(node["text"])
+    lines += [f"- {link}　{'、'.join(values)}" for link, values in uses.items()]
+    lines += ["", *_images(doc, previews), "## 来源与修订", "", f"- 采集快照 {doc['source_snapshot']}"]
+    for page, source in doc["sources"].items():
+        if "revision" in source:
+            lines.append(f"- `{page}` · 修订 {source['revision']}")
+    return "\n".join(lines) + "\n"
+
+
+def render_dossier(doc, *, previews=None):
+    identity = doc["psychube"]
+    lines = _content(doc, reader=True)
+    lines.extend(_images(doc, previews))
     lines.extend(["## 来源与修订", "", f"- 心相编号 {identity['id']}", f"- 采集快照 {doc['source_snapshot']}"])
-    pages = [f"Data:Psych/{identity['id']}.json", identity["name"], "模块:Version", "模块:Equip/Infobox",
-             "Data:Equip effectiveness.json", "Data:Equip strengthen cost.json"]
-    pages.extend(a["source_ref"]["source"] for a in doc["acquisitions"])
-    for title in dict.fromkeys(pages):
-        if title in doc["sources"]:
-            lines.append(f"- `{title}` · 修订 {doc['sources'][title]['revision']}")
+    for title, source in doc["sources"].items():
+        if "revision" in source:
+            lines.append(f"- `{title}` · 修订 {source['revision']}")
     return "\n".join(lines) + "\n"
 
 
@@ -221,6 +280,13 @@ def render_index(manifest):
                             "初始增幅等级和实际消耗待核对。")
         if row["mentions"]:
             warnings.append(f"《{name}》的增幅描述提及{'、'.join(row['mentions'])}，具体条件见各级效果。")
+    if manifest.get("materials"):
+        lines.extend(["", "## 本批引用的材料", "",
+                      "[材料正文预览](audit/material-body-preview.md) · [材料图片绑定](media/material-bindings.jsonl)", "",
+                      "| 材料档案 | 引用心相数 | 结构化档案 |", "| --- | ---: | --- |"])
+        for item in manifest["materials"]:
+            lines.append(f"| [{item['name']}]({item['markdown']}) | {item['used_by']} | [JSON]({item['entity']}) |")
+    media = Counter(manifest["media"]["by_status"]) + Counter(manifest.get("material_media", {}).get("by_status", {}))
     lines.extend(["", "## 核对说明", "",
                   "每个状态的说明放在首次引用它的增幅下方。点击其他档位的同名词条可跳转查看。"
                   "切片前正文预览按档位附上对应说明，并将表格转为带有心相名和等级的文字。", "",
@@ -228,7 +294,7 @@ def render_index(manifest):
                   "强化、升维与增幅分别处理。额外属性区间沿用图鉴的显示方式。", "",
                   "Markdown 展示关键等级，JSON 保留每级数值、各级增幅原文及来源。"
                   "点击档案「图片」栏的名称即可查看本批已核验的图片。移动批次时请保留 `media/previews/`。", "",
-                  f"共 {manifest['media']['references']} 处图片引用，"
-                  + _media_summary(manifest["media"]["by_status"]) + f"。本批生成 {counts['preview_links']} 个离线链接。", ""])
+                  f"共 {sum(media.values())} 处图片引用，"
+                  + _media_summary(media) + f"。本批生成 {counts['preview_links']} 个离线链接。", ""])
     lines.extend(f"- {note}" for note in warnings)
     return "\n".join(lines) + "\n"

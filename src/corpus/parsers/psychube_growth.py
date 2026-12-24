@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from .effects import plain
 from .lua import tokens
 from .psychube import INFOBOX
 
@@ -66,7 +67,9 @@ def attribute_labels(source, keys):
         if len(matches) != 1:
             raise ValueError(f"无法唯一定位属性 {key}")
         field, row = matches[0]
-        result[key] = {"name": row["name"], "source_ref": source.ref(ATTRIBUTES, f'$["{field}"].name')}
+        result[key] = {"name": row["name"], "source_ref": source.ref(ATTRIBUTES, f'$["{field}"].name'),
+                       "attribute_id": int(field), "record_ref": source.ref(ATTRIBUTES, f'$["{field}"]'),
+                       "description": plain(row.get("desc")), "raw": row}
     return result
 
 

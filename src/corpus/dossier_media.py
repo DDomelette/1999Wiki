@@ -11,6 +11,36 @@ from src.huiji_rag.build.contracts import compute_binding_id
 INLINE_KEYS = ("ref_id", "media_id", "resource_id", "binding_id", "media_status")
 
 
+def asset(filename, role, label, **details):
+    return {"filename": filename, "role": role, "label": label, **details}
+
+
+def item_images(data, prefix, *, label=None, **details):
+    name = label or data["name"]
+    if not data.get("icon"):
+        return []
+    return [
+        asset(f"bgequip{(data.get('rare') or 0) + 1}.png", "item_frame", f"{name}底框", **details),
+        asset(f"{prefix}{data['icon']}.png", "item_icon", name, **details),
+    ]
+
+
+def material_images(record, kind, identifier):
+    return item_images(record, "Item-" if kind == 1 else "currencyItem-", item_type=kind, item_id=identifier)
+
+
+def with_media(source, title, item, assets, *, media_type="image"):
+    site = source.sources[title]["site"]
+    links = []
+    for spec in assets:
+        resource = source.resource(site, spec["filename"], media_type)
+        links.append({**spec, **(resource or {})})
+    if links:
+        media = item.setdefault("media", {})
+        media.setdefault("images" if media_type == "image" else "audio", []).extend(links)
+    return item
+
+
 def _slots(document):
     """Paths are scoped to this dossier build. Keep even unresolved slots addressable."""
     def walk(section, nodes, parent):
@@ -22,21 +52,33 @@ def _slots(document):
             yield from walk(section, node.get("entries", ()), address)
 
     if "psychube" in document:
-        identity = document["psychube"]
-        yield from walk("art", [document["art"]], f"psych:{identity['id']}/art")
-        return
-    page = f"char:{document['character']['id']}"
-    for section in document["sections"]:
+        page = f"psych:{document['psychube']['id']}"
+        yield from walk("art", [document["art"]], f"{page}/art")
+    elif "material" in document:
+        page = document["material"]["entity_id"]
+    else:
+        page = f"char:{document['character']['id']}"
+    for section in document.get("sections", ()):
         key = section["key"]
         yield from walk(key, section["entries"], f"{page}/{key}")
     # Events without a Chinese transcript are absent from the display tree.
-    yield from walk("voice-records", document["voice_records"], f"{page}/voice-records")
+    if "character" in document:
+        yield from walk("voice-records", document["voice_records"], f"{page}/voice-records")
+
+
+def document_images(document):
+    for *_, group, slot, item in _slots(document):
+        if group == "images":
+            yield item
 
 
 def iter_bindings(document, catalog):
     if "psychube" in document:
         owner = page = f"psych:{document['psychube']['id']}"
         scope = "psychube"
+    elif "material" in document:
+        owner = page = document["material"]["entity_id"]
+        scope = "material"
     else:
         char = document["character"]
         owner, page = f"character:{char['id']}", f"char:{char['id']}"
@@ -66,7 +108,10 @@ def iter_bindings(document, catalog):
             "filename": item["filename"], "source_ref": ref,
             "media_id": media_id, "resource_id": resource_id, "media_status": status,
         }
-        for key in ("item_type", "item_id", "psych_id", "building_id", "record_id", "style_id"):
+        keys = ("item_type", "item_id", "psych_id", "building_id", "record_id", "style_id")
+        if scope in ("psychube", "material"):
+            keys += ("attribute_id", "material_entity_id")
+        for key in keys:
             if (value := item.get(key, data.get(key))) is not None:
                 row[key] = value
         row["binding_id"] = compute_binding_id(row) if resource_id else None
@@ -81,6 +126,8 @@ def bind_document(document, catalog):
 def export_bindings(out, documents, catalog, *, scope):
     """Recheck the on-disk entity data before publishing the independent binding table."""
     relative = ("reference/" if scope == "reference" else "") + "media/bindings.jsonl"
+    if scope == "material":
+        relative = "media/material-bindings.jsonl"
     counts = Counter()
     hashes = set()
     local = set()

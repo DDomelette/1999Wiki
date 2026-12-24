@@ -7,11 +7,12 @@ import re
 import pytest
 
 from scripts.build_corpus import main
+from src.corpus.core.source import resolve_path
 from src.corpus.media_index import index_media, write_rows
 from src.corpus.parsers.psychube_detail import amplification, section_titles
 from src.corpus.parsers.psychube_growth import growth_rules
 from src.corpus.psychube_dossier import select_records
-from src.corpus.psychube_markdown import render_body, render_dossier
+from src.corpus.psychube_markdown import render_body, render_dossier, render_material
 
 
 LUA = """
@@ -41,7 +42,7 @@ for level=break_level[i]+1,break_level[i+1] do end
 """
 
 
-def snapshot(folder, *, wrong_rate=False):
+def snapshot(folder, *, wrong_rate=False, rich=False):
     folder.mkdir()
     hero = dict(id=11, name="甲", name_en="A", rare=4, isExpEquip=0, isSpRefine=0, tag="2", desc="印象",
                 icon="11", strengthType=11, skillType=11, skillName="", characterId="8", upperLimit=1,
@@ -83,6 +84,23 @@ def snapshot(folder, *, wrong_rate=False):
         "甲": "{{心相数据|实装日期=}}",
         "3.10版本": "{{新增心相表格|心相名=甲乙|获取=其他}}\n{{新增心相表格|心相名=甲|获取=[[商店|兑换处]]兑换}}",
     }
+    if rich:
+        hero["equip_skill"][0].update(skill2=0, condition="", hp=0, skillHide=None)
+        pages["Data:Item/1/40.json"].update(icon="40", rare=2, sources="10|11", useDesc="突破", desc="粉末说明")
+        pages["Data:Item/2/3.json"].update(icon="203", rare=2)
+        pages["Data:Psych/13.json"].update(icon="13", name_en="Test", equip_skill={"skill": 0})
+        pages["Data:Jump.json"] = {"10": {"name": "合成"}, "11": {"name": "商店"}}
+        pages["Data:Character attribute.json"]["0"].update(icon="", desc="攻击说明")
+        pages["Data:Character attribute.json"]["1"].update(icon="a", desc="生命说明")
+        pages["Data:Skill eff desc.json"].update({
+            "火": {"id": 1, "type": 2, "desc": "获得{{s|点数}}，可叠加{{s|火}}"},
+            "点数": {"id": 2, "type": 2, "desc": "点数上限为10，参考{{s|火}}"},
+        })
+        wiki["模块:Equip/Infobox"] += "\ngenerateRareBanner(data['rare'])\n'V1a6 secretstore actbg.png'"
+        wiki["模块:Character/Infobox"] = "local star = 'Img_star.png'"
+        wiki["模块:Util/KeyMap"] += "\n'icon_att_' .. key\n'buff-' .. icon"
+        wiki["模块:Item/Infobox"] = "mw.text.split(sources, '|')\njump[tonumber(source_split[1])]"
+        wiki["模块:Item/Link"] = "local prefix_map = {}"
     for name, entries in [("data_pages.jsonl", pages), ("wikitext.jsonl", wiki)]:
         with (folder / name).open("w", encoding="utf8") as stream:
             for title, value in entries.items():
@@ -183,9 +201,9 @@ def test_status_is_attached_only_to_levels_that_reference_it(tmp_path):
     assert body.count("状态解释") == 1 and body.index("状态解释") > body.index("### 甲 · 增幅 2")
 
 
-def _with_local_images(tmp_path):
+def _with_local_images(tmp_path, *, rich=False):
     folder = tmp_path / "snapshot"
-    args = snapshot(folder)
+    args = snapshot(folder, rich=rich)
     local = tmp_path / "图片目录"
     local.mkdir()
     image = local / "changed name.png"
@@ -199,8 +217,87 @@ def _with_local_images(tmp_path):
     cover = json.loads(resources.read_text(encoding="utf8"))
     cover["sha1"] = catalog[0]["media_id"].split(":")[-1]
     icon = dict(cover, title="文件:图标", name="Equipment_icon-11.png")
-    write_rows(resources, [cover, icon])
+    rows = [cover, icon]
+    if rich:
+        rows.extend(dict(cover, title="文件:" + filename, name=filename) for filename in (
+            "Equipment_icon-13.png", "Item-40.png", "Icon_att_0.png", "bgequip3.png",
+        ))
+        rows.append(dict(cover, title="文件:星标", name="Img_star.png", sha1="b" * 40))
+    write_rows(resources, rows)
     return args + ["--id", "11", "--media-index", str(index), "--media-root", f"test={local}"], image
+
+
+def test_complete_raw_records_and_typed_sections(tmp_path):
+    args, _ = _with_local_images(tmp_path, rich=True)
+    main(args)
+    out = tmp_path / "out"
+    doc = json.loads((out / "entities/psychubes/11-甲.json").read_text(encoding="utf8"))
+    pages = (tmp_path / "snapshot/data_pages.jsonl").read_text(encoding="utf8").splitlines()
+    original = next(r for r in map(json.loads, pages) if r["title"] == "Data:Psych/11.json")
+    assert doc["psychube"]["raw"] == json.loads(original["content"])
+    groups = {s["key"]: s["entries"] for s in doc["sections"]}
+    assert groups["amplification"][0]["entries"][0]["title"] == "火"
+    assert [n["title"] for n in groups["related-statuses"]] == ["点数"]
+    assert groups["related-statuses"][0]["referenced_by"][0]["status_id"] == 1
+    assert groups["stats"][0]["text"] == "攻击说明"
+    for node in groups["strengthen"]:
+        assert resolve_path(doc, node["data"]["record_path"])["level"] == node["data"]["level"]
+    assert doc["growth"]["currency_entity_id"] == "item:2/3"
+    assert doc["ascensions"][0]["materials"][0]["entity_id"] == "item:1/40"
+    assert doc["amplification"]["materials"][0]["entity_id"] == "psych:13"
+    assert len(groups["materials"]) == 3
+    body = render_body(doc)
+    assert all(word not in body for word in ("点数上限", "待验证", "skillHide", "攻击说明", "](",
+                                               "media/", "psych:", "来源与修订", "item:"))
+    assert "点数上限" in render_dossier(doc)
+
+
+def test_material_entities_and_media_round_trip(tmp_path):
+    args, _ = _with_local_images(tmp_path, rich=True)
+    main(args)
+    out = tmp_path / "out"
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+    materials = {m["entity_id"]: m for m in manifest["materials"]}
+    assert set(materials) == {"item:1/40", "item:2/3", "psych:13"}
+    body = (out / "audit/material-body-preview.md").read_text(encoding="utf8")
+    assert "合成、商店" in body and "粉末说明" in body
+    assert all(word not in body for word in ("本批", "甲", "](", "来源与修订", "## 图片"))
+    for key, row in materials.items():
+        doc = json.loads((out / row["entity"]).read_text(encoding="utf8"))
+        md = (out / row["markdown"]).read_text(encoding="utf8")
+        assert render_material(doc, previews=row["previews"]) == md
+        assert "https://" not in md + json.dumps(doc)
+        assert "(../psychubes/11-甲.md)" in md
+        assert doc["material"]["entity_id"] == key
+        assert doc["sections"][1]["entries"][0]["data"]["subject"] == "psych:11"
+        if key == "item:1/40":
+            assert "合成、商店" in md and "1 级升维 ×2" in md
+            assert doc["sources"]["Data:Jump.json"]["revision"] == 7
+        if key == "psych:13":
+            assert doc["material"]["raw"]["equip_skill"] == {"skill": 0}
+            assert "可用于增幅" in md and "增幅 1" not in md
+
+    def rows(field):
+        return [json.loads(line) for line in (out / manifest[field]["file"]).read_text(encoding="utf8").splitlines()]
+
+    bindings = rows("media")
+    assert {r["attribute_id"] for r in bindings if r["media_role"] == "attribute_icon"} == {0, 1}
+    assert next(r for r in bindings if r["media_role"] == "rarity_star")["media_status"] == "source_only"
+    assert {"buff-a.png", "currencyItem-203.png", "Equipment_suit-13.png", "V1a6 secretstore actbg.png"} <= {
+        b["filename"] for b in bindings}
+    independent = rows("material_media")
+    assert len(independent) == 7
+    assert all(r["scope"] == "material" and r["owner_entity_id"] == r["material_entity_id"] for r in independent)
+    for item in independent:
+        other, = [b for b in bindings if b.get("material_entity_id") == item["owner_entity_id"]
+                  and b["media_role"] == item["media_role"]]
+        assert other["media_id"] == item["media_id"] and other["ref_id"] != item["ref_id"]
+        if item["resource_id"]:
+            assert other["binding_id"] != item["binding_id"]
+    assert len(list((out / "media/previews").glob("*.png"))) == 1
+    for path in (out / "documents").rglob("*.md"):
+        for href in re.findall(r"\]\(([^)]+)\)", path.read_text(encoding="utf8")):
+            assert href.startswith("#") or (path.parent / href).is_file()
 
 
 def test_offline_links_follow_verified_bytes_and_stay_out_of_retrieval(tmp_path):
