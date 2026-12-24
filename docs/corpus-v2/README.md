@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-24 · 阶段 2 在 `codex/corpus-psychube` 进行。已生成 10 件心相的 Markdown 和 JSON 档案。先读数据盘 `reviews/psychube-samples-001/README.md`，逐件核对后再扩展到 128 件。
+更新于 2026-12-24 · 阶段 2 在 `codex/corpus-psychube` 进行。已生成 10 件心相的 Markdown 和 JSON 档案。先读数据盘 `reviews/psychube-samples-002/README.md`，可从「离线图片」跳转到档案中的预览链接。逐件核对后再扩展到 128 件。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -131,8 +131,9 @@ python -B -X utf8 -m scripts.build_corpus --domain character --id 3120 --id 3029
 # 单独生成心相分类、升维和时间核对稿
 python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root $raw --output-dir "$batch/reviews/psychube-recheck"
 
-# 重建首批心相档案样本，保留原样本目录
-python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media --output-dir "$batch/reviews/psychube-samples-recheck" `
+# 重建带离线图片的心相档案，目录名与位置索引中的 root 对应
+$mediaRoots = @('--media-root', "dec=$raw/assets", '--media-root', 'oct=D:/1999Wiki/data/huiji/incremental-20261020/assets')
+python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --output-dir "$batch/reviews/psychube-samples-recheck" `
   --id 1201 --id 1309 --id 1401 --id 1451 --id 1503 --id 1548 --id 1557 --id 1571 --id 1572 --id 1580
 
 # 活动、卡池和剧情纪年核对稿
@@ -158,6 +159,16 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 - [x] 生成并核验 10 件样本。涵盖印象、属性成长、强化与升维、增幅原文和材料、状态说明、版本、获取途径、图片与角色推荐。
 - [ ] 复查未确认的增幅字段与各级实际消耗，调查早期心相获取途径。如有独立实装日期来源，核实后再补充。
 - [ ] 扩展到本快照的 128 件心相。核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。接入全量构建之前，先确认跨领域合并时不会重复统计同一条推荐或消耗。
+
+#### 离线图片 · psychube-samples-002
+
+本批由 `707f74d` 生成，361 项相关测试通过。重新核对了清单中的 54 个文件和全部 Markdown 链接。当下之喜、艺术原子能、科学编舞法、纯洁的棺床各有 6 个可用图片链接，24 张 PNG 均通过解码检查与哈希核验。其余 6 件的 36 处图片引用只有来源哈希，保留名称并标记「暂无本地预览」。与 `001` 相比，10 份实体 JSON、档案正文、关系表和媒体绑定表内容一致。
+
+从 `reviews/psychube-samples-002/README.md` 点击「查看 6 张」，在档案的「图片」栏点击立绘、图标或画廊图片的名称。整批移动时请同时保留 `documents/` 和 `media/previews/` 的相对位置。只复制单个 Markdown 文件会丢失附件。
+
+- [预览导出](../../src/corpus/media_preview.py)复用[位置解析](../../src/corpus/media_index.py)，只从指定的 `--media-root` 读取已绑定的本地 PNG。核对大小、SHA-1、SHA-256 与 PNG 文件头后，用内容 SHA-256 命名，批次内相同图片只保留一份。原始文件移动后，已经生成的预览仍可离线打开。
+- 位置索引记录建表时的状态。缺少根目录、资源缺失或校验未通过时，不生成对应的图片链接。补齐文件后刷新位置索引再构建新批次。`manifest.json` 的 `documents[].previews` 记录图片引用编号和批次相对路径，`counts.preview_links` 统计实际链接数。
+- [Markdown 渲染](../../src/corpus/psychube_markdown.py)将可读正文和附件分开。后续切片可以调用 `render_body(doc)` 或直接选取 JSON 的语义字段，避免把图片路径和来源修订送入检索文本。问答附件仍按独立的媒体绑定解析。本次未更改线上服务。
 
 #### 首批心相样本 · psychube-samples-001
 
@@ -327,7 +338,7 @@ print(len(review["records"]), review["sources"]["模块:Equip/Infobox"]["revisio
 1. [采集清单](../../src/huijiwiki/models.py)在取得有效的 SHA-1 后写入 `media_id`。新旧快照都可用原始 `sha1` 字段。文件名用于从页面定位当时的清单条目。后续查找本地文件不再依赖原文件名。
 2. [下载器](../../src/huijiwiki/resource_downloader.py)对新下载和复用的文件校验大小、SHA-1 和已知的 SHA-256。通过后在回执保存 `media_id`、`content_resource_id` 和 `local_relpath`。回执的 `resource_id` 沿用下载任务原编号，可能只有预下载标识。档案的 `resource_id` 一律使用内容 SHA-256。
 3. [位置索引](../../scripts/index_huiji_media.py)按字节重扫指定目录，合并内容相同的文件。共享表 `corpus-v2/media/locations.jsonl` 保存哈希、大小、逻辑根目录和相对路径，另保留旧版清单的对象键作为待验证候选。该表可以独立刷新。构建清单记录所用索引的摘要。
-4. [档案绑定](../../src/corpus/character_media.py)在每个媒体位置保存 `ref_id`、`media_id`、`resource_id`、`binding_id` 和 `media_status`。`ref_id` 指向本批 JSON 中的一处引用。只在知道内容 SHA-256 时生成 `binding_id`。不同角色或技能复用同一张图时各有一条绑定。文件搬家不影响这些编号，档案结构变化后应重建绑定，用角色、技能等原始编号做跨批次关联。
+4. [档案绑定](../../src/corpus/dossier_media.py)在每个媒体位置保存 `ref_id`、`media_id`、`resource_id`、`binding_id` 和 `media_status`。`ref_id` 指向本批 JSON 中的一处引用。只在知道内容 SHA-256 时生成 `binding_id`。不同角色或技能复用同一张图时各有一条绑定。文件搬家不影响这些编号，档案结构变化后应重建绑定，用角色、技能等原始编号做跨批次关联。
 5. 技能组卡面记录该组直属的各阶技能编号，塑造里每张卡只关联实际引用的技能。衣着保留 `skin_id`，材料、心相保留相应物品或心相编号。合并展示的台词按录音事件和语言分别绑定，并用 `record_indices` 回查原始语音。无简中台词的事件在 `voice_records` 中留档。
 
 `build-002` 使用 `huiji-character-document/v3`。Markdown 展示用途和语言标签，跨页引用保留名称。灰机原始地址只在 JSON 的 `sources` 内供内部复核。正式角色从 `manifest.json` 的 `documents` 和 `media.official` 读取，斯奈德的记录单独在 `reference/` 下。
