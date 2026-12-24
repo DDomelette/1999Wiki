@@ -12,7 +12,7 @@ from scripts.audit_huiji_character_documents import audit, render_report
 from scripts.build_huiji_character_document import (
     CHAR_MAP, DOCUMENT_SCHEMA, EXTRA_MODULE, MANIFEST, Snapshot, fields, render_markdown,
 )
-from src.corpus.character_media import export_bindings
+from src.corpus.dossier_media import export_bindings
 from src.corpus.character_reuse import CharacterReuse
 from src.corpus.core.manifest import digest, provenance, publish_manifest, read_baseline, require_empty, write_json
 from src.corpus.core.registry import Registry
@@ -25,7 +25,8 @@ from src.huiji_rag.source import resolve_raw_snapshot
 
 SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
            "scripts/build_huiji_character_corpus.py",
-           "src/corpus/character_media.py", "src/corpus/character_reuse.py", "scripts/index_huiji_media.py",
+           "src/corpus/dossier_media.py", "src/corpus/parsers/effects.py",
+           "src/corpus/character_reuse.py", "scripts/index_huiji_media.py",
            "src/huiji_rag/normalizer.py")
 INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")
 

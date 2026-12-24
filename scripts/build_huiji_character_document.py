@@ -12,13 +12,14 @@ from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.corpus.character_media import bind_document
+from src.corpus.dossier_media import bind_document
+from src.corpus.parsers.effects import STATUS_TEMPLATE as STATUS_TEMPLATE
+from src.corpus.parsers.effects import BUFF_TYPES, STATUSES, entry, fields, plain, status_notes
 from src.corpus.core.snapshot import MANIFEST as MANIFEST, Snapshot as CorpusSnapshot, file_title as file_title
 from src.corpus.core.temporal import calendar_date, version_label
 from src.corpus.parsers.material import resolve_material
 from src.corpus.parsers.templates import named_wiki_params, wiki_template_end
 from src.corpus.parsers.versions import VERSION, membership, parse_versions
-from src.huiji_rag.text import clean_huiji_text
 from src.huiji_rag.normalizer import expected_voice_filename
 from src.huiji_rag.source import resolve_raw_snapshot
 
@@ -28,8 +29,6 @@ DOCUMENT_SCHEMA = "huiji-character-document/v3"
 CHAR_MAP = "Data:Char/map.json"
 MODULE = "模块:Character/Infobox"
 KEY_MAP = "模块:Util/KeyMap"
-STATUSES = "Data:Skill eff desc.json"
-BUFF_TYPES = "Data:Skill buff desc.json"
 EXTRA = "Data:CharExtraInfo.json"
 EXTRA_MODULE = "模块:Character/Extrainfo"
 BATTLE_TAGS = "Data:Character battle tag.json"
@@ -62,7 +61,6 @@ VOICE_FIELDS = {
 }
 PAGE_AUDIO = {"英": "en", "简中": "zh", "日": "jp", "韩": "kr"}
 BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-STATUS_TEMPLATE = re.compile(r"\{\{s\|([^|{}]+)(?:\|[^{}]*)?\}\}")
 SKILL_TEMPLATE = re.compile(r"\{\{\s*sk\s*\|\s*([^|{}\n]+?)(?:\|([^|{}\n]+))?\s*\}\}", re.IGNORECASE)
 CHARACTER_TEMPLATE = re.compile(r"\{\{\s*char\s*\|\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILEPATH_TEMPLATE = re.compile(r"\{\{\s*filepath\s*:\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
@@ -106,10 +104,6 @@ def asset(filename, role, label, **details):
 
 def badge_label(label, type_name):
     return f"{label}（{type_name}）" if type_name else label
-
-
-def fields(value, delimiter="|"):
-    return [part.strip() for part in str(value or "").split(delimiter) if part.strip()]
 
 
 def online_flag(role):
@@ -175,24 +169,6 @@ def character_scopes(snapshot):
                         for other, shared in sorted(matches.items())],
         }
     return scopes
-
-
-def entry(title, text="", *, refs=(), children=(), kind=None, **details):
-    item = {"title": title, "text": text, "source_refs": list(refs)}
-    if kind:
-        item["kind"] = kind
-    if details:
-        item["data"] = details
-    if children:
-        item["entries"] = list(children)
-    return item
-
-
-def plain(value):
-    text = STATUS_TEMPLATE.sub(r"【\1】", str(value or ""))
-    text = text.replace("{{!}}", "|")
-    text = re.sub(r"【([^】]+)<id:\d+>】", r"【\1】", text)
-    return clean_huiji_text(text)
 
 
 def wiki_params(content, name):
@@ -302,45 +278,7 @@ class CharacterDocument:
         ]
 
     def status_notes(self, raw, status_code=None):
-        notes = []
-        hints = set(fields(status_code, "#"))
-        names = dict.fromkeys(m[1].strip() for m in STATUS_TEMPLATE.finditer(str(raw or "")))
-        for name in names:
-            row = self.statuses.get(name)
-            path = f"$[{json.dumps(name, ensure_ascii=False)}]"
-            if isinstance(row, list):
-                options = [(i, candidate) for i, candidate in enumerate(row)
-                           if isinstance(candidate, dict) and candidate.get("id") is not None]
-                matches = [(i, candidate) for i, candidate in options if str(candidate["id"]) in hints]
-                if len(options) == 1 or len(matches) == 1:
-                    index, row = (matches or options)[0]
-                    path += f"[{index}]"
-                else:
-                    candidates = [
-                        {"status_id": item["id"], "description": plain(item.get("desc")),
-                         "type": item.get("type"), "source_ref": self.src.ref(STATUSES, f"{path}[{i}]")}
-                        for i, item in options
-                    ]
-                    descriptions = {item["description"] for item in candidates}
-                    explanation = "存在同名定义，具体版本待核对。"
-                    if len(descriptions) == 1 and (common := next(iter(descriptions))):
-                        explanation = f"{common}（同名定义的说明一致，编号待核对）"
-                    notes.append(entry(name.split("<id:", 1)[0], explanation, raw_name=name,
-                                       refs=[self.src.ref(STATUSES, path)], kind="status_reference",
-                                       resolution_status="ambiguous", candidates=candidates))
-                    continue
-            # Character/Buff displays an undecorated label when the named definition has no description.
-            if not isinstance(row, dict) or not row.get("desc"):
-                continue
-            buff_type = str(row.get("type", ""))
-            references = [self.src.ref(STATUSES, path)]
-            if buff_type in self.buff_types:
-                references.append(self.src.ref(BUFF_TYPES, f'$["{buff_type}"]'))
-            category = self.buff_types.get(buff_type)
-            text = " · ".join(filter(None, [category, plain(row["desc"])]))
-            notes.append(entry(name.split("<id:", 1)[0], text, refs=references,
-                               kind="status", status_id=row["id"], category=category))
-        return notes
+        return status_notes(self.src, self.statuses, self.buff_types, raw, status_code)
 
     def resolve_skill_reference(self, selector, target):
         match = re.fullmatch(r"(\d+)(?:<(\d+)>)?", selector)

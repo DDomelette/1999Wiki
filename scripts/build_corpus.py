@@ -21,6 +21,13 @@ def build_characters(root, out, args):
           incremental_from=args.incremental_from)
 
 
+def build_psychubes(root, out, args):
+    from src.corpus.psychube_dossier import build_samples
+
+    build_samples(root, out, args.build_name or out.name, args.date.isoformat(),
+                  selected_ids=args.ids, media_locations=args.media_index)
+
+
 def review_psychubes(root, out, args):
     from src.corpus.psychube_review import build_review
 
@@ -46,7 +53,7 @@ def main(argv=None):
     target.add_argument("--domain", choices=sorted(BUILDERS.keys() | REVIEWS.keys()))
     target.add_argument("--all", action="store_true", help="完整档案领域 " + ", ".join(BUILDERS))
     parser.add_argument("--review", action="store_true", help="仅核对来源与规则，支持 " + ", ".join(REVIEWS))
-    parser.add_argument("--id", type=int, dest="ids", action="append", help="指定角色编号，可重复")
+    parser.add_argument("--id", type=int, dest="ids", action="append", help="指定角色或心相编号，可重复")
     parser.add_argument("--media-index", type=Path, help="媒体位置索引")
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument("--compare-to", type=Path, help="全量生成后与相同范围的角色档案批次对比")
@@ -60,8 +67,12 @@ def main(argv=None):
         jobs = {args.domain: REVIEWS[args.domain]}
     elif args.all:
         if args.ids:
-            parser.error("指定 --id 时请使用 --domain character")
+            parser.error("指定 --id 时请使用 --domain character 或 --domain psychube")
         jobs = BUILDERS
+    elif args.domain == "psychube":
+        if not args.ids or args.compare_to or args.incremental_from:
+            parser.error("心相样本请指定 --id，可重复。整份索引核对使用 --review。批次比对仅支持角色。")
+        jobs = {"psychube": build_psychubes}
     elif args.domain not in BUILDERS:
         parser.error(f"{args.domain} 尚未接入完整档案，请显式使用 --review")
     else:

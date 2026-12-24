@@ -1,0 +1,163 @@
+"""Build selected psychube dossiers and their audit tables from a single fixed snapshot."""
+from __future__ import annotations
+
+import json
+import re
+from collections import Counter
+
+from .core.manifest import digest, provenance, publish_manifest, require_empty, write_json
+from .core.registry import DATA, WIKI
+from .core.snapshot import MANIFEST, Snapshot
+from .core.source import references, resolve_path
+from .dossier_media import bind_document, export_bindings
+from .parsers.effects import plain
+from .parsers.psychube import INFOBOX, WIKI_PAGES, review_ascension
+from .parsers.psychube_detail import (
+    CHAR_MAP, acquisitions, amplification, artwork, profile, recommendations, register_links, version_titles,
+)
+from .parsers.psychube_growth import KEY_MAP, growth, growth_rules
+from .parsers.versions import VERSION, parse_versions
+from .psychube_markdown import render_dossier, render_index
+from .relations import export_registry, psychube_registry
+from .times import export_times, psychube_times
+
+
+SCRIPTS = ("src/corpus/psychube_dossier.py", "src/corpus/psychube_markdown.py", "src/corpus/dossier_media.py",
+           "src/corpus/parsers/psychube_growth.py", "src/corpus/parsers/psychube_detail.py",
+           "src/corpus/parsers/effects.py")
+
+
+def select_records(review, identifiers):
+    records = {r["id"]: r for r in review["records"] if r["kind"] == "psychube"}
+    missing = sorted(set(identifiers) - records.keys())
+    if missing or not identifiers:
+        raise ValueError(f"请选择心相列表中的心相编号，材料及范围外编号不适用 {missing}")
+    return [records[key] for key in sorted(set(identifiers))]
+
+
+def _totals(growth_data, ascensions):
+    totals = {}
+    for stage in ascensions:
+        for item in stage["materials"]:
+            key = f"item:{item['type']}/{item['item_id']}"
+            totals.setdefault(key, {"name": item["name"], "quantity": 0})["quantity"] += item["quantity"]
+    last = growth_data["levels"][-1]
+    currencies = {f"item:{i['type']}/{i['item_id']}" for s in ascensions for i in s["materials"]
+                  if "currency_ref" in i}
+    if len(currencies) != 1 or totals[next(iter(currencies))]["name"] != "利齿子儿":
+        raise ValueError("升维货币与强化货币需要重新核对")
+    return {"ascension": totals, "strengthen_exp": last["total_exp"], "strengthen_coins": last["total_coins"],
+            "combined_coins": last["total_coins"] + totals[next(iter(currencies))]["quantity"]}
+
+
+def _verify_evidence(snapshot, registry, doc):
+    owner = doc["time"]["subject"]
+    titles = {CHAR_MAP, KEY_MAP}
+    for ref in references(doc):
+        title = ref["source"]
+        if title not in snapshot.sources:
+            raise ValueError(f"{owner} 缺少引用页 {title}")
+        source = snapshot.sources[title]
+        if source["file"] == DATA:
+            resolve_path(snapshot.cache[DATA, title], ref["path"])
+        elif source["file"] == MANIFEST:
+            if not re.fullmatch(r"[a-f0-9]{40}", source["sha1"]):
+                raise ValueError(f"媒体哈希缺失 {title}")
+        titles.add(title)
+    for title in sorted(titles):
+        source = snapshot.sources[title]
+        doc["sources"][title] = {k: v for k, v in source.items() if k != "url"}
+        if source["file"] != MANIFEST:
+            registry.depend(owner, source["file"], title, source)
+
+
+def _save(out, doc):
+    identity = doc["psychube"]
+    stem = f"{identity['id']}-{identity['name']}"
+    if re.search(r'[\\/:*?"<>|]', stem):
+        raise ValueError(f"心相档案名包含路径保留字符 {stem}")
+    entity = f"entities/psychubes/{stem}.json"
+    markdown = f"documents/psychubes/{stem}.md"
+    for folder in ((out / entity).parent, (out / markdown).parent):
+        folder.mkdir(parents=True, exist_ok=True)
+    write_json(out / entity, doc)
+    text = render_dossier(doc)
+    if re.search(r"huijiwiki|https?://|\{\{|<span\b|\[\[", text, re.I):
+        raise ValueError(f"档案含未解析的模板或外链 {stem}")
+    (out / markdown).write_text(text, encoding="utf8", newline="\n")
+    decoded = json.loads((out / entity).read_text(encoding="utf8"))
+    if decoded != doc or render_dossier(decoded) != (out / markdown).read_text(encoding="utf8"):
+        raise ValueError(f"{stem} 写入后复核失败")
+    effects = doc["amplification"]["effects"]
+    return {"id": identity["id"], "name": identity["name"], "stars": identity["stars"], "entity": entity,
+            "markdown": markdown, "version": doc["time"]["version_membership"]["value"],
+            "effects": len(effects), "levels": len(doc["growth"]["levels"]),
+            "raw_amplify": identity["raw"]["amplify"],
+            "bonus": list(doc["growth"]["bonus_ranges"][-1]["percent"]) if doc["growth"]["bonus_ranges"] else [],
+            "acquisitions": len(doc["acquisitions"]), "recommendations": len(doc["recommended_by"]),
+            "mentions": [m["name"] for m in doc["amplification"]["mentions"]],
+            "secondary": len(doc["amplification"]["unverified_baseDesc2"]),
+            "wording_changes": [pair["to_level"] for pair in doc["amplification"]["changes"]
+                                if pair["wording_changed"]],
+            "media": dict(Counter(i["media_status"] for i in doc["art"]["media"]["images"]))}
+
+
+def build_samples(root, out, build_name, build_date, *, selected_ids, media_locations=None):
+    require_empty(out)
+    src = Snapshot(root, media_locations=media_locations)
+    src.index(WIKI, WIKI_PAGES | {VERSION, KEY_MAP})
+    full = review_ascension(src)
+    selected = select_records(full, selected_ids)
+    review = {**full, "records": selected}
+    registry = psychube_registry(review)
+    versions = {v.code: v for v in parse_versions(src.record(VERSION, wiki=True))}
+    pages = {r["name"] for r in selected}
+    pages.update(name for v in versions.values() for name in version_titles(v))
+    src.index(WIKI, pages)
+    times = psychube_times(src, review, registry)
+    rules = growth_rules(src.record(INFOBOX, wiki=True))
+    names = {r["name"]: r["id"] for r in full["records"] if r["kind"] == "psychube"}
+    if len(names) != sum(r["kind"] == "psychube" for r in full["records"]):
+        raise ValueError("心相名称重复，需要核对版本收录和增幅引用")
+    materials = [src.record(r["source_ref"]["source"]) for r in full["records"]
+                 if r["kind"] == "amplification_material"]
+    recommended = recommendations(src, selected_ids)
+    docs = []
+    for record, time in zip(selected, times, strict=True):
+        title = record["source_ref"]["source"]
+        data = src.record(title)
+        stages = review["rules"][record["rule_key"]]
+        progression = growth(src, data, title, rules, stages)
+        amp = amplification(src, data, title, names, materials)
+        roles = recommended[record["id"]]
+        register_links(registry, src, time["subject"], roles, amp)
+        version = versions.get(time["version_membership"]["value"])
+        doc = {
+            "schema": "corpus-v2-psychube/v1", "source_snapshot": root.name,
+            "psychube": profile(src, data, title), "time": time, "acquisitions": acquisitions(src, data, version),
+            "impression": {"text": plain(data["desc"]), "raw": data["desc"], "source_ref": src.ref(title, "$.desc")},
+            "growth": progression, "ascensions": stages, "totals": _totals(progression, stages),
+            "amplification": amp, "recommended_by": roles, "art": artwork(src, data, title), "sources": {},
+        }
+        _verify_evidence(src, registry, doc)
+        bind_document(doc, src.media_catalog)
+        docs.append(_save(out, doc))
+    counts = {"documents": len(docs), "stars": dict(Counter(str(d["stars"]) for d in docs)),
+              "levels": sum(d["levels"] for d in docs), "effects": sum(d["effects"] for d in docs),
+              "acquisitions": sum(bool(d["acquisitions"]) for d in docs),
+              "recommendations": sum(d["recommendations"] for d in docs)}
+    inputs = {name: digest(root / name) for name in (DATA, WIKI, MANIFEST) if (root / name).exists()}
+    if media_locations:
+        inputs["media_locations"] = digest(media_locations)
+    manifest = {
+        "scope": "psychube-samples", "schema": "corpus-v2-psychube-build/v1",
+        "source_snapshot": root.name, "selected_ids": [d["id"] for d in docs],
+        "build": build_name, "date": build_date, "inputs": inputs, "counts": counts, "documents": docs,
+        "generator": provenance(SCRIPTS, "selected psychubes from Equip/List, excluding materials"),
+        "media": export_bindings(out, docs, src.media_catalog, scope="psychube"),
+        "registry": export_registry(registry, out), "times": export_times(src, out, times),
+    }
+    write_json(out / "audit/verification.json", {"documents": docs, "source_issues": src.issues})
+    (out / "README.md").write_text(render_index(manifest), encoding="utf8", newline="\n")
+    publish_manifest(out, manifest)
+    print("心相样本", counts, manifest["media"]["by_status"])

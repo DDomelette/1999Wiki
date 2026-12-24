@@ -97,7 +97,8 @@ def export_registry(registry, out):
     summary = registry.export(out)
     labels = {"character": "角色", "psychube": "心相", "item": "物品",
               "amplification_material": "增幅材料", "experience_material": "经验材料"}
-    predicates = {"recommends": "推荐心相", "consumes": "消耗", "original_character": "对应原版"}
+    predicates = {"recommends": "推荐心相", "consumes": "消耗", "original_character": "对应原版",
+                  "mentions_psychube": "增幅描述提及心相", "refine_material": "可用增幅材料"}
     counts = Counter((r.get("scope"), r["predicate"]) for r in registry.links)
     scopes = {"official": "正式角色", "reference": "未实装参考", None: "心相升维"}
     lines = ["# 实体与引用核对", "", "[实体登记](entities.jsonl) · [关系明细](links.jsonl) · "
@@ -108,7 +109,8 @@ def export_registry(registry, out):
                  sorted(Counter(e["kind"] for e in registry.entities.values()).items())) + "。", "",
              "| 范围 | 关系 | 记录数 |", "| --- | --- | ---: |"]
     for (scope, predicate), count in counts.items():
-        lines.append(f"| {scopes.get(scope, scope)} | {predicates.get(predicate, predicate)} | {count:,} |")
+        label = "心相" if scope is None and predicate != "consumes" else scopes.get(scope, scope)
+        lines.append(f"| {label} | {predicates.get(predicate, predicate)} | {count:,} |")
     lines.extend(["", "## 物品反查", "",
                   "按用到该物品的主体编号去重。正式角色、参考角色和心相分开统计。"
                   "消耗量、具体阶段和原字段见关系明细。", "",
