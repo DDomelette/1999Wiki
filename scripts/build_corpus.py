@@ -22,10 +22,11 @@ def build_characters(root, out, args):
 
 
 def build_psychubes(root, out, args):
+    from src.corpus.media_index import parse_roots
     from src.corpus.psychube_dossier import build_samples
 
     build_samples(root, out, args.build_name or out.name, args.date.isoformat(),
-                  selected_ids=args.ids, media_locations=args.media_index)
+                  selected_ids=args.ids, media_locations=args.media_index, media_roots=parse_roots(args.media_root))
 
 
 def review_psychubes(root, out, args):
@@ -55,12 +56,16 @@ def main(argv=None):
     parser.add_argument("--review", action="store_true", help="仅核对来源与规则，支持 " + ", ".join(REVIEWS))
     parser.add_argument("--id", type=int, dest="ids", action="append", help="指定角色或心相编号，可重复")
     parser.add_argument("--media-index", type=Path, help="媒体位置索引")
+    parser.add_argument("--media-root", action="append", default=[], metavar="NAME=DIR",
+                        help="按位置索引的逻辑根目录生成心相 Markdown 离线图片，可重复")
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument("--compare-to", type=Path, help="全量生成后与相同范围的角色档案批次对比")
     baseline.add_argument("--incremental-from", type=Path, help="从同范围的已校验角色批次复用未变的解析结果并对比")
     parser.add_argument("--build-name")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
+    if args.media_root and (args.domain != "psychube" or args.review or not args.media_index):
+        parser.error("--media-root 仅用于心相档案样本，须同时指定 --media-index")
     if args.review:
         if args.domain not in REVIEWS or args.ids or args.media_index or args.compare_to or args.incremental_from:
             parser.error("核对模式仅支持 " + "、".join(REVIEWS) + "，不接收档案参数")

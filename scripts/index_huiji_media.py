@@ -2,7 +2,7 @@
 import argparse
 from pathlib import Path
 
-from src.corpus.media_index import index_media, read_rows, resolve_local, write_rows
+from src.corpus.media_index import index_media, parse_roots, read_rows, resolve_local, write_rows
 
 
 def main():
@@ -12,12 +12,10 @@ def main():
     parser.add_argument("--index", type=Path, required=True, help="独立位置表 JSONL")
     parser.add_argument("--find", help="仅按 resource_id 或 media_id 查找并校验，不写索引")
     args = parser.parse_args()
-    roots = {}
-    for spec in args.root:
-        key, _, folder = spec.partition("=")
-        if not key or not folder or key in roots or not Path(folder).is_dir():
-            parser.error(f"资源目录无效或重复 {spec}")
-        roots[key] = Path(folder).resolve()
+    try:
+        roots = parse_roots(args.root)
+    except ValueError as error:
+        parser.error(str(error))
     if not roots:
         parser.error("请指定 --root NAME=DIR")
     if args.find:

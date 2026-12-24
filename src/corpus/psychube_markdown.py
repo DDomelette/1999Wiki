@@ -67,7 +67,8 @@ def _amplify(amp):
     return result
 
 
-def render_dossier(doc):
+def render_body(doc):
+    """Text for downstream slicing, without attachment links or the internal source list."""
     identity, time = doc["psychube"], doc["time"]
     version = time["version_membership"]["value"]
     released = time["release_date"]["value"]
@@ -89,10 +90,34 @@ def render_dossier(doc):
     lines.extend(["", "## 印象", "", _text(doc["impression"]["text"]), ""])
     lines.extend(_amplify(doc["amplification"]))
     lines.extend(_strengthen(doc))
+    return "\n".join(lines)
+
+
+def render_dossier(doc, *, previews=None):
+    identity = doc["psychube"]
+    lines = [render_body(doc)]
     images = doc["art"]["media"]["images"]
     if images:
+        previews = previews or {}
+        linked, missing = [], []
+        for image in images:
+            label = image["label"]
+            path = previews.get(image["ref_id"])
+            if path:
+                match = re.fullmatch(r"media/previews/([0-9a-f]{64})\.png", path)
+                if (not match or image["media_status"] != "local_verified"
+                        or image["resource_id"] != f"resource:sha256:{match[1]}"):
+                    raise ValueError(f"图片预览路径不合法 {path}")
+                linked.append(f"[{label}](../../{path})")
+            else:
+                missing.append(label)
+        lines.extend(["## 图片", ""])
+        if linked:
+            lines.extend([" · ".join(linked), ""])
+        if missing:
+            lines.extend(["**暂无本地预览**　" + " · ".join(missing), ""])
         counts = Counter(i["media_status"] for i in images)
-        lines.extend(["## 图片", "", " · ".join(i["label"] for i in images), "", _media_summary(counts) + "。", ""])
+        lines.extend([_media_summary(counts) + "。", ""])
     lines.extend(["## 来源与修订", "", f"- 心相编号 {identity['id']}", f"- 采集快照 {doc['source_snapshot']}"])
     pages = [f"Data:Psych/{identity['id']}.json", identity["name"], "模块:Version", "模块:Equip/Infobox",
              "Data:Equip effectiveness.json", "Data:Equip strengthen cost.json"]
@@ -110,14 +135,15 @@ def render_index(manifest):
              f"{counts['effects']} 条增幅效果，{counts['levels']} 条逐级成长记录。", "",
              "[时间核对](audit/time.md) · [实体与关系](relations/README.md) · [图片绑定](media/bindings.jsonl) · "
              "[校验明细](audit/verification.json)", "",
-             "| 心相档案 | 稀有度 | 收录版本 | 增幅档数 | 推荐角色数 | 获取途径 | 结构化档案 |",
-             "| --- | ---: | --- | ---: | ---: | --- | --- |"]
+             "| 心相档案 | 稀有度 | 收录版本 | 增幅档数 | 推荐角色数 | 获取途径 | 离线图片 | 结构化档案 |",
+             "| --- | ---: | --- | ---: | ---: | --- | --- | --- |"]
     warnings = []
     for row in manifest["documents"]:
         name = row["name"]
+        preview = f"[查看 {len(row['previews'])} 张]({row['markdown']}#图片)" if row["previews"] else "待补"
         lines.append(f"| [{name}]({row['markdown']}) | {row['stars']} 星 | {row['version'] or '—'} | "
                      f"{row['effects']} | {row['recommendations']} | {'有记录' if row['acquisitions'] else '未注明'} | "
-                     f"[JSON]({row['entity']}) |")
+                     f"{preview} | [JSON]({row['entity']}) |")
         if row["secondary"]:
             warnings.append(f"《{name}》另有 {row['secondary']} 条 `baseDesc2`。增幅模块只显示 `baseDesc`，"
                             "第二段单独放在 JSON 的 `unverified_baseDesc2` 中，暂不作生效依据。")
@@ -133,8 +159,8 @@ def render_index(manifest):
                   "角色推荐只取正式角色的推荐栏。获取途径保留版本页记载的条件，不能据此判断当前仍然开放。"
                   "强化、升维与增幅分别处理。额外属性区间沿用图鉴的显示方式。", "",
                   "Markdown 展示关键等级，JSON 保留每级数值、各级增幅原文及来源。"
-                  "图片通过内容哈希绑定，档案正文不写资源路径。", "",
+                  "点击档案「图片」栏的名称即可查看本批已核验的图片。移动批次时请保留 `media/previews/`。", "",
                   f"共 {manifest['media']['references']} 处图片引用，"
-                  + _media_summary(manifest["media"]["by_status"]) + "。", ""])
+                  + _media_summary(manifest["media"]["by_status"]) + f"。本批生成 {counts['preview_links']} 个离线链接。", ""])
     lines.extend(f"- {note}" for note in warnings)
     return "\n".join(lines) + "\n"

@@ -1,14 +1,17 @@
 """Exercise the dossier CLI without needing a downloaded wiki snapshot."""
+import base64
 import hashlib
 import json
+import re
 
 import pytest
 
 from scripts.build_corpus import main
+from src.corpus.media_index import index_media, write_rows
 from src.corpus.parsers.psychube_detail import amplification
 from src.corpus.parsers.psychube_growth import growth_rules
 from src.corpus.psychube_dossier import select_records
-from src.corpus.psychube_markdown import render_dossier
+from src.corpus.psychube_markdown import render_body, render_dossier
 
 
 LUA = """
@@ -130,6 +133,73 @@ def test_bad_growth_blocks_publication(tmp_path):
     with pytest.raises(SystemExit):
         main(snapshot(tmp_path / "test", wrong_rate=True) + ["--id", "11"])
     assert not (tmp_path / "out/manifest.json").exists()
+
+
+def _with_local_images(tmp_path):
+    folder = tmp_path / "snapshot"
+    args = snapshot(folder)
+    local = tmp_path / "图片目录"
+    local.mkdir()
+    image = local / "changed name.png"
+    image.write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+    ))
+    catalog = index_media({"test": local})
+    index = tmp_path / "locations.jsonl"
+    write_rows(index, catalog)
+    resources = folder / "resources_manifest.jsonl"
+    cover = json.loads(resources.read_text(encoding="utf8"))
+    cover["sha1"] = catalog[0]["media_id"].split(":")[-1]
+    icon = dict(cover, title="文件:图标", name="Equipment_icon-11.png")
+    write_rows(resources, [cover, icon])
+    return args + ["--id", "11", "--media-index", str(index), "--media-root", f"test={local}"], image
+
+
+def test_offline_links_follow_verified_bytes_and_stay_out_of_retrieval(tmp_path):
+    args, original = _with_local_images(tmp_path)
+    main(args)
+    content = original.read_bytes()
+    original.write_bytes(b"replaced after build")
+    moved = (tmp_path / "out").rename(tmp_path / "moved batch")
+    manifest = json.loads((moved / "manifest.json").read_text(encoding="utf8"))
+    row = manifest["documents"][0]
+    doc = json.loads((moved / row["entity"]).read_text(encoding="utf8"))
+    markdown = moved / row["markdown"]
+    text = markdown.read_text(encoding="utf8")
+    assert text == render_dossier(doc, previews=row["previews"])
+    assert "## 图片" not in render_body(doc) and "media/previews" not in render_body(doc)
+    assert "media/previews" not in json.dumps(doc)
+    assert str(tmp_path) not in text and "https://" not in text
+    links = re.findall(r"\[(.*?)\]\((.*?)\)", text)
+    assert [name for name, _ in links] == ["心相立绘", "心相图标"]
+    assert manifest["counts"]["preview_links"] == len(links)
+    assert len(set(row["previews"].values())) == 1
+    for name, href in links:
+        target = (markdown.parent / href).resolve()
+        assert target.is_relative_to(moved / "media/previews")
+        assert target.read_bytes() == content
+        assert target.stem == hashlib.sha256(content).hexdigest()
+        assert manifest["artifacts"][target.relative_to(moved).as_posix()]["sha256"] == target.stem
+    with pytest.raises(ValueError, match="路径不合法"):
+        render_dossier(doc, previews=dict.fromkeys(row["previews"], "https://example.org/cover.png"))
+
+
+@pytest.mark.parametrize("problem", ["unmapped", "missing", "changed"])
+def test_no_broken_links_when_index_is_stale_or_root_unavailable(tmp_path, problem):
+    args, original = _with_local_images(tmp_path)
+    if problem == "unmapped":
+        args = args[:-2]
+    elif problem == "missing":
+        original.rename(original.with_suffix(".moved"))
+    else:
+        original.write_bytes(b"x" * original.stat().st_size)
+    main(args)
+    out = tmp_path / "out"
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["counts"]["preview_links"] == 0
+    text = (out / manifest["documents"][0]["markdown"]).read_text(encoding="utf8")
+    assert "暂无本地预览" in text and "media/previews" not in text
+    assert not (out / "media/previews").exists()
 
 
 @pytest.mark.parametrize("changed", [

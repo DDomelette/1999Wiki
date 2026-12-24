@@ -43,6 +43,18 @@ def _scan_error(error):
     raise error
 
 
+def parse_roots(specs):
+    """Use the same logical directory names for indexing and offline lookup."""
+    roots = {}
+    for spec in specs:
+        key, _, folder = spec.partition("=")
+        if (not re.fullmatch(r"[A-Za-z0-9_-]+", key) or key in roots
+                or not folder or not Path(folder).is_dir()):
+            raise ValueError(f"资源目录无效或重复 {spec}")
+        roots[key] = Path(folder).resolve()
+    return roots
+
+
 def scan_files(roots):
     """Read the bytes under explicitly named media roots, regardless of the file name."""
     for name, folder in sorted(roots.items()):
