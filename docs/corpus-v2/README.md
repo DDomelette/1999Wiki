@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-23 · 阶段 1 在 `codex/corpus-core` 进行。已统一日期与版本表达，核对了角色、心相及活动、卡池和剧情时间样本。下一步用心相档案样本验证媒体绑定、渲染和校验。
+更新于 2026-12-24 · 阶段 2 在 `codex/corpus-psychube` 进行。已生成 10 件心相的 Markdown 和 JSON 档案。先读数据盘 `reviews/psychube-samples-001/README.md`，逐件核对后再扩展到 128 件。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -14,7 +14,7 @@
 | 已接入 | 使用统一入口生成角色档案，按编号选择、比对基线或复查心相升维。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
 | 已核查 | 92 件推荐心相和 1 种共用货币在两个领域的身份与来源一致。数据盘 `reviews/cross-domain-005/README.md` 可按心相或物品反查。 | [登记和依赖](../../src/corpus/core/registry.py) · [交叉核对](../../scripts/audit_corpus_relations.py) |
 | 已接入 | 33 个版本。角色与心相分开保存实装日期和版本收录。活动、卡池与剧情见 `reviews/timeline-005/README.md`。 | [日期和版本](../../src/corpus/core/temporal.py) · [版本来源](../../src/corpus/parsers/versions.py) · [时间核对](../../src/corpus/timeline_review.py) |
-| 接下来 | 核实心相的属性成长、增幅和获取途径，生成 5～10 件完整 Markdown 与 JSON 样本，再决定哪些渲染、媒体和校验规则适合共用。 | [角色生成器](../../scripts/build_huiji_character_document.py) · [批量构建](../../scripts/build_huiji_character_corpus.py) |
+| 样本已生成 | 10 件心相，共 600 条逐级成长记录、40 条增幅效果。下次优先核对增幅材料的实际消耗、早期获取途径和未确认字段。 | [心相构建](../../src/corpus/psychube_dossier.py) · [档案渲染](../../src/corpus/psychube_markdown.py) · [样本范围](#阶段-2--心相档案) |
 
 第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
 
@@ -25,8 +25,8 @@
 | 阶段 | 当前进度 | 建议分支 | 验收重点 |
 | --- | --- | --- | --- |
 | 0 角色基线 | [已合并 #15](https://github.com/DDomelette/1999Wiki/pull/15) | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
-| 1 统一处理框架 | 进行中 | `codex/corpus-core` | 用统一入口复现角色基线，兼容旧命令 |
-| 2 心相档案 | 已验证分类、升维及版本收录 | `codex/corpus-psychube` | 先看 5～10 件样本，再核对全量覆盖 |
+| 1 统一处理框架 | 已通过角色回归及心相样本验证 | `codex/corpus-core` | 统一入口复现角色基线，兼容旧命令 |
+| 2 心相档案 | 已生成 10 件样本 | `codex/corpus-psychube` | 复查展示、规则和缺项，再核对全量覆盖 |
 | 3 材料与物品 | 已共用物品引用解析 | `codex/corpus-material` | 正反向查消耗时数量与条件一致 |
 | 4 其他领域 | 已抽查时间字段 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
 | 5 切片与关联 | 已有两批替换实验 | `codex/corpus-chunking` | 预览、检索输入及证据对应一致 |
@@ -47,14 +47,14 @@
 - [x] 将快照索引、修订、来源定位、文件哈希和构建清单移到 `src/corpus/core/`。实体共享索引，来源和诊断各自保存。
 - [x] 按稳定来源编号登记角色、心相、材料和货币，核查推荐、原版关联及消耗，保留原始字段。
 - [x] 统一日期精度、版本编号和时间区间，按领域保留来源、缺项及相对纪年。
-- [ ] 用角色与心相样本逐步共用媒体绑定、渲染和校验。
+- [x] 角色与心相共用[状态文本处理](../../src/corpus/parsers/effects.py)、[媒体绑定](../../src/corpus/dossier_media.py)、来源定位与清单校验。各领域按自己的层级和表格渲染 Markdown。
 - [x] 角色解析与规则独立维护。迁移后逐份比对 Markdown、JSON、正式与参考范围及媒体绑定，记录差异和原因。
 - [x] 为角色构建提供 `--compare-to`，核验基准文件与原清单后，按路径和 SHA-256 对比 Markdown、实体 JSON、参考档案及两份媒体绑定表。目录、审计报告和构建元数据单独保存。
 - [x] 记录页面依赖与缺页，按来源变化增量解析角色。用临时修订快照与同一快照的全量结果核对。
 
 #### 日期与版本 · build-005
 
-角色见 `build-005/audit/time.md`，心相见 `reviews/temporal-psychube/audit/time.md`。两份核对表均可回到同批的结构化记录。心相本轮仍为分类、升维和时间核对稿，完整档案见阶段 2 的规划。
+角色见 `build-005/audit/time.md`，心相见 `reviews/temporal-psychube/audit/time.md`。两份核对表均可回到同批的结构化记录。心相核对稿覆盖完整索引，阶段 2 另存逐件档案样本。
 
 | 文件 | 使用方式 |
 | --- | --- |
@@ -112,7 +112,7 @@
 
 #### 运行统一入口
 
-从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。心相和时间线核对稿通过 `--review` 单独生成。
+从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。心相样本用 `--domain psychube` 和一个或多个 `--id` 生成。心相和时间线核对稿通过 `--review` 单独生成。
 
 ```powershell
 $raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
@@ -130,6 +130,10 @@ python -B -X utf8 -m scripts.build_corpus --domain character --id 3120 --id 3029
 
 # 单独生成心相分类、升维和时间核对稿
 python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root $raw --output-dir "$batch/reviews/psychube-recheck"
+
+# 重建首批心相档案样本，保留原样本目录
+python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media --output-dir "$batch/reviews/psychube-samples-recheck" `
+  --id 1201 --id 1309 --id 1401 --id 1451 --id 1503 --id 1548 --id 1557 --id 1571 --id 1572 --id 1580
 
 # 活动、卡池和剧情纪年核对稿
 python -B -X utf8 -m scripts.build_corpus --domain timeline --review --raw-root $raw --output-dir "$batch/reviews/timeline-recheck"
@@ -151,8 +155,31 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 
 - [x] 核对心相、经验材料、增幅材料和列表范围外记录，按模块修订解析升维消耗。
 - [x] 核对 128 件心相的实装日期字段和收录版本，保留空值。
-- [ ] 盘点基础属性与成长、强化经验和货币、各级增幅与消耗、来源、故事、图片与推荐关系。区分原文、Wiki 推荐和推断。若找到独立实装日期来源，先核实再补充。
-- [ ] 先覆盖低稀有度、无技能、复杂增幅、日期缺失等样本，再核对本快照的 128 件心相。比较相邻增幅，验证角色推荐能回到心相实体。
+- [x] 生成并核验 10 件样本。涵盖印象、属性成长、强化与升维、增幅原文和材料、状态说明、版本、获取途径、图片与角色推荐。
+- [ ] 复查未确认的增幅字段与各级实际消耗，调查早期心相获取途径。如有独立实装日期来源，核实后再补充。
+- [ ] 扩展到本快照的 128 件心相。核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。接入全量构建之前，先确认跨领域合并时不会重复统计同一条推荐或消耗。
+
+#### 首批心相样本 · psychube-samples-001
+
+数据盘 `D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/psychube-samples-001/` 中的 `README.md` 提供每件心相的两种视图。`documents/psychubes/` 存可读档案，`entities/psychubes/` 存带来源的结构化档案。由同一份实体数据渲染 Markdown，写入后重新读取 JSON 渲染并逐份对比。`relations/`、`media/` 和 `audit/` 分别记录关系与时间、媒体绑定和校验结果。这批样本还未切片或入库。
+
+| 建议对照阅读 | 重点核对 |
+| --- | --- |
+| 轻藐、绿毒 | 两件都没有增幅技能。绿毒有额外百分比属性，轻藐没有。 |
+| 心驰神往、当下之喜 | 5 星增幅材料、不同版本的获取途径和状态说明。 |
+| 第二次生命 | 5 档均有 `baseDesc2`。本次模块只展示 `baseDesc`，额外原文保留在 `amplification.unverified_baseDesc2`，不计入已确认效果。 |
+| 心音墓志铭、生者的苦旅 | 分别核对诺谛卡的薪血、告死鸟的电能，以及各级增幅的触发条件。 |
+| 艺术原子能、科学编舞法 | 双生舞伶的推荐栏同时指向两件心相。两者各级效果也互相提及，分别保存引用方向和增幅等级。仅《科学编舞法》的 `amplify` 为 5，初始等级和实际消耗待核对。 |
+| 纯洁的棺床 | 增幅 1 的「洞知创伤提升」在增幅 2 变为「洞知创伤加成提升」。记录措辞变化，保留各级原文，机制是否改变待核。 |
+
+**计算与取证**
+
+1. [成长解析](../../src/corpus/parsers/psychube_growth.py)核对 `模块:Equip/Infobox` 的公式和区间。以 `Data:Equip effectiveness.json` 的 `ssr` 与 `Data:Equip strengthen cost.json` 的 `attributeRate` 逐级交叉验证。基础属性用千分率计算后向下取整，额外百分比按图鉴的等级区间另列。强化货币逐级计算 `exp × scoreCost ÷ 1000` 并向下取整后累加。升维另计，印刻提供的经验单列。
+2. [增幅和关联](../../src/corpus/parsers/psychube_detail.py)保存各级原文、可读文本和相邻差异。`refine_material` 只表示材料适用性，依据为 `useSpRefine` 或材料自身的通用说明。`mentions_psychube` 表示效果提及，具体条件仍见各级原文。`recommends` 只取已上线角色的 `equipRec`，保留独立的 `characterId` 字段。
+3. 10 件心相均有收录版本，普通页实装日期均为空。6 件可从对应版本页的「新增心相表格」按全名取得获取途径，另 4 件暂缺。兑换时间、版本日期和实装日期分别处理，获取途径保留历史开放条件。
+4. 每件心相有立绘、图标和 4 个画廊图片位置。60 处均匹配到来源哈希，24 处已核对本地文件的大小、SHA-1 和 SHA-256，36 处标记为 `source_only`。正文不写站外地址或本地绝对路径。
+
+**本次复查**　生成代码 `053bd5f`，357 项相关测试通过。复核了清单列出的 30 个文件、600 条逐级成长记录、40 条增幅效果和 30 个升维阶段。7 条推荐与 `build-005` 对应记录一致。共用代码变更后，在 `reviews/character-psychube-regression-001/` 重新生成 139 份正式角色和 1 份参考档案，`audit/comparison.json` 显示 282 个档案和媒体文件均与 `build-005` 一致。
 
 ### 阶段 3 · 材料与物品
 
@@ -250,9 +277,9 @@ corpus-v2/<快照名>/build-005/
 4. **区分检索和展示。** `search_text` 面向召回，`text` 作为回答证据。`source_fields`、`source_refs` 留给后端筛选和回查。默认只把可读证据和必要引用交给模型，保留玩家关心的数值、条件和版本。
 5. **按证据建关系。** 记录主体、关系、对象、条件、原字段路径和修订。区分已证实、推断和待核实。仅有同名或相邻排版时保留候选。先验证「角色消耗材料」「技能提供同阶选项」「塑造改变某个分支」等关系。
 
-## 共用入口与领域边界 · 2026-12-23
+## 共用入口与领域边界 · 2026-12-24
 
-一个构建入口选择快照、批次和处理领域。角色档案与心相核对共用 `src.corpus.core.snapshot.Snapshot` 和 `resolve_material`。角色生成器保留兼容适配，负责角色专用的 Wiki 页面选择。全量心相档案留给阶段 2。
+一个构建入口选择快照、批次和处理领域。角色档案、心相档案和心相核对稿共用 `src.corpus.core.snapshot.Snapshot` 和 `resolve_material`。角色生成器保留兼容适配，负责角色专用的 Wiki 页面选择。心相样本每次重新解析，增量和批次对比参数当前只支持角色。
 
 | 共用能力 | 由各领域决定 |
 | --- | --- |
