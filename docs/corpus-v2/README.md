@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-24 · 阶段 2 在 `codex/corpus-psychube` 进行。已生成 10 件心相的 Markdown 和 JSON 档案。先读数据盘 `reviews/psychube-samples-003/README.md`，对照单件档案与 `audit/body-preview.md` 中的切片前正文。逐件核对后再扩展到 128 件。
+更新于 2026-12-24 · 阶段 2 在 `codex/corpus-psychube` 进行。先读数据盘 `reviews/psychube-samples-004/README.md`，从 10 件心相和 6 份材料档案双向查阅。对照 `audit/body-preview.md` 和 `audit/material-body-preview.md` 检查切片前正文。128 件心相已试跑，逐件核对后再发布全量档案。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -14,7 +14,7 @@
 | 已接入 | 使用统一入口生成角色档案，按编号选择、比对基线或复查心相升维。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
 | 已核查 | 92 件推荐心相和 1 种共用货币在两个领域的身份与来源一致。数据盘 `reviews/cross-domain-005/README.md` 可按心相或物品反查。 | [登记和依赖](../../src/corpus/core/registry.py) · [交叉核对](../../scripts/audit_corpus_relations.py) |
 | 已接入 | 33 个版本。角色与心相分开保存实装日期和版本收录。活动、卡池与剧情见 `reviews/timeline-005/README.md`。 | [日期和版本](../../src/corpus/core/temporal.py) · [版本来源](../../src/corpus/parsers/versions.py) · [时间核对](../../src/corpus/timeline_review.py) |
-| 样本已生成 | 10 件心相，共 600 条逐级成长记录、40 条增幅效果。下次优先核对增幅材料的实际消耗、早期获取途径和未确认字段。 | [心相构建](../../src/corpus/psychube_dossier.py) · [档案渲染](../../src/corpus/psychube_markdown.py) · [样本范围](#阶段-2--心相档案) |
+| 样本已生成 | 10 件心相和 6 份关联材料档案，含 600 条逐级成长记录、40 条增幅效果。128 件心相已试跑。下次优先核对增幅材料的实际消耗、早期获取途径和未确认字段。 | [心相构建](../../src/corpus/psychube_dossier.py) · [关联材料](../../src/corpus/material_dossier.py) · [样本范围](#阶段-2--心相档案) |
 
 第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
 
@@ -27,7 +27,7 @@
 | 0 角色基线 | [已合并 #15](https://github.com/DDomelette/1999Wiki/pull/15) | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
 | 1 统一处理框架 | 已通过角色回归及心相样本验证 | `codex/corpus-core` | 统一入口复现角色基线，兼容旧命令 |
 | 2 心相档案 | 已生成 10 件样本 | `codex/corpus-psychube` | 复查展示、规则和缺项，再核对全量覆盖 |
-| 3 材料与物品 | 已共用物品引用解析 | `codex/corpus-material` | 正反向查消耗时数量与条件一致 |
+| 3 材料与物品 | 已验证心相所用的 6 份材料档案 | `codex/corpus-material` | 扩展至其他来源，正反向查消耗时数量与条件一致 |
 | 4 其他领域 | 已抽查时间字段 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
 | 5 切片与关联 | 已有两批替换实验 | `codex/corpus-chunking` | 预览、检索输入及证据对应一致 |
 | 6 本体 | 积累候选规则 | `codex/ontology` | 复杂技能和多版本事实可表达 |
@@ -157,8 +157,26 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 - [x] 核对心相、经验材料、增幅材料和列表范围外记录，按模块修订解析升维消耗。
 - [x] 核对 128 件心相的实装日期字段和收录版本，保留空值。
 - [x] 生成并核验 10 件样本。涵盖印象、属性成长、强化与升维、增幅原文和材料、状态说明、版本、获取途径、图片与角色推荐。
+- [x] 保留完整原始记录，共用角色档案的条目和图片绑定结构。核对 6 份独立材料档案的正反向引用。
 - [ ] 复查未确认的增幅字段与各级实际消耗，调查早期心相获取途径。如有独立实装日期来源，核实后再补充。
 - [ ] 扩展到本快照的 128 件心相。核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。接入全量构建之前，先确认跨领域合并时不会重复统计同一条推荐或消耗。
+
+#### 完整字段与关联材料 · psychube-samples-004
+
+数据盘 `D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/psychube-samples-004/README.md` 是当前样本入口。由 `2dbaf18` 生成。每件心相和每种材料各有一份 Markdown 和一份 JSON。点击升维表中的材料名、利齿子儿列名或增幅材料名可打开材料档案，从材料档案可以回到本批引用它的心相。
+
+| 需要查的内容 | 读取位置和含义 |
+| --- | --- |
+| 完整字段 | `entities/psychubes/` 中的 `psychube.raw` 保留整条原始记录，包括 `equip_skill`、`equip_strengthen`、`equip_break_attr`、零值和空值。`amplification.effects[].record_ref` 指向对应增幅原始行。生效描述仍按模块显示的 `baseDesc` 读取。 |
+| 栏目和机制 | [栏目生成](../../src/corpus/psychube_sections.py)沿用角色的 `sections[].entries`、`kind`、`data`、`source_refs` 和 `media`。增幅下挂直接引用的状态。`amplification.related_statuses` 只向下查一层，以 `referenced_by` 标明出处。例子是【洞知点】最多存储 15 点，进入【弱点洞穿】时最多携带 10 点。逐级数值通过 `record_path` 回到 `growth.levels`。 |
+| 升维和增幅 | `ascensions[].materials[].entity_id` 和 `amplification.materials[].entity_id` 指向 `manifest.json` 中的 `materials`。`item:1/180001` 等三种偏振及 `item:2/3` 利齿子儿按物品编号登记。`psych:1000` 饕餮、`psych:1001` 贪欲保留源编号，分类为增幅材料。`used_by` 栏目仅回查本批的 60 条升维消耗和 10 条增幅适用关系。强化消耗另查逐级记录，增幅适用关系不推算每档消耗。 |
+| 材料来源 | `entities/materials/` 的 `material.raw` 保存原始物品或增幅材料记录。普通物品按 `模块:Item/Infobox` 的规则将简单来源编号关联至 `Data:Jump.json`。当前 4 件物品有获取途径，概率及关卡型来源留待单独核对。 |
+| 媒体 | [共用绑定](../../src/corpus/dossier_media.py)为心相和材料分别写出 `media/bindings.jsonl` 和 `media/material-bindings.jsonl`。同一材料在不同档案有独立的 `ref_id`，用 `material_entity_id` 查实体，用 `media_id` 查图片。共 234 + 14 处引用，按哈希合并后 83 张。24 张心相图可离线打开，另外 59 张仅有来源哈希，包括材料、属性图标和星标等。 |
+| 切片前正文 | [渲染器](../../src/corpus/psychube_markdown.py)分别输出 `audit/body-preview.md` 与 `audit/material-body-preview.md`。材料正文包括用途、描述和已核实的获取途径。反向列表、图片、来源修订、原始字段及核对信息留在档案中。不要同时索引多种视图。 |
+
+365 项测试通过。复核 69 个产物、16 份原始记录、70 条双向材料引用和全部 Markdown 链接。与 `003` 相比，心相切片前正文、实体登记、关系明细及原有 60 条媒体引用保持一致。`reviews/character-psychube-regression-002` 的 139 份正式角色、1 份参考角色及媒体绑定共 282 个可比较文件，与 `build-005` 逐字节一致。
+
+另在临时目录试跑 128 件心相，得到 7,680 条逐级成长记录和 585 条增幅效果，未发现缺失的来源引用。本批仅留存 10 件样本和关联材料，尚未发布全量心相档案或写入检索库。
 
 #### 双语栏目和切片前正文 · psychube-samples-003
 
@@ -203,6 +221,7 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 
 ### 阶段 3 · 材料与物品
 
+- [x] 以三种偏振、利齿子儿、饕餮和贪欲验证独立实体、图片绑定和心相反查。覆盖范围限于心相样本内的升维和增幅。
 - [ ] 调查货币、角色养成、心相强化与升维、增幅、合成、活动、消耗品和特殊道具。保留多用途与跨类型同号的情况。
 - [ ] 按实际来源记录名称、说明、稀有度、图片、配方、关卡掉落、商店兑换及其他获取途径。按角色或心相的具体阶段记录消耗。
 - [ ] 用反查材料用途、指定养成阶段和累计花费核验全量档案，避免重复累计和混算不同养成方式。
