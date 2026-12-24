@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from .effects import BUFF_TYPES, STATUSES, STATUS_TEMPLATE, fields, plain, status_notes
+from .lua import tokens
 from .psychube import INFOBOX, LIST, PSYCH_MAP
 from .templates import templates
 from ..core.registry import entity_id
@@ -13,6 +14,32 @@ TAGS = "Data:Equip tag.json"
 HANDBOOK = "Data:Handbook equip.json"
 CHAR_MAP = "Data:Char/map.json"
 VALUE = re.compile(r'<span class="color-value">([^<]+)</span>')
+
+
+def section_titles(lua):
+    """Pair each literal column title with the small English label in Equip/Infobox."""
+    words = tokens(lua)
+    titles = {}
+    pending = None
+    for i, (word, offset) in enumerate(words):
+        if word != "wikitext" or i + 3 >= len(words):
+            continue
+        prev, pending = pending, None
+        left, string, right = (w for w, _ in words[i+1:i+4])
+        if left != "(" or right != ")" or not string.startswith('"'):
+            continue
+        value = string[1:-1].strip()
+        if value in {"详情", "印象", "印刻", "升维素材", "增幅"}:
+            pending = value, i
+        elif prev and re.fullmatch(r"[A-Za-z ]+", value):
+            name, start = prev
+            if '"small"' not in (w for w, _ in words[start:i]):
+                continue
+            if name in titles and titles[name]["en"] != value:
+                raise ValueError(f"心相栏目的英文标题不一致 {name}")
+            line = lua.count("\n", 0, offset) + 1
+            titles[name] = {"en": value, "source_ref": {"source": INFOBOX, "path": f"wikitext@L{line}"}}
+    return titles
 
 
 def version_titles(version):
@@ -76,7 +103,7 @@ def profile(source, data, title):
 
 
 def amplification(source, data, title, psych_names, materials):
-    effects, secondary, mentions = [], [], {}
+    effects, secondary, mentions, terms = [], [], {}, {}
     skills = data.get("equip_skill", [])
     if bool(skills) != bool(data["skillType"]):
         raise ValueError(f"心相技能配置与增幅记录不一致 {title}")
@@ -85,7 +112,9 @@ def amplification(source, data, title, psych_names, materials):
         if skill["id"] != data["skillType"] or skill["skillLv"] != index + 1 or not skill["baseDesc"]:
             raise ValueError(f"增幅顺序或效果字段异常 {title} {path}")
         raw = skill["baseDesc"]
-        names = list(dict.fromkeys(m[1].strip() for m in STATUS_TEMPLATE.finditer(raw)))
+        templates_by_name = {m[1].strip(): m[0] for m in STATUS_TEMPLATE.finditer(raw)}
+        terms.update(templates_by_name)
+        names = list(templates_by_name)
         effects.append({"level": skill["skillLv"], "skill_id": skill["skill"], "text": plain(raw),
                         "raw": raw, "terms": names, "source_ref": source.ref(title, path + ".baseDesc"),
                         "level_ref": source.ref(title, path + ".skillLv")})
@@ -97,8 +126,12 @@ def amplification(source, data, title, psych_names, materials):
                 mentions.setdefault(name, []).append(index + 1)
     notes, available = [], []
     if effects:
-        texts = "\n".join(effect["raw"] for effect in effects)
-        notes = status_notes(source, source.record(STATUSES) or {}, source.record(BUFF_TYPES) or {}, texts)
+        statuses, buff_types = source.record(STATUSES) or {}, source.record(BUFF_TYPES) or {}
+        # Preserve the exact term, including any <id:...> qualifier, until it is resolved.
+        for term, template in terms.items():
+            levels = [effect["level"] for effect in effects if term in effect["terms"]]
+            for note in status_notes(source, statuses, buff_types, template):
+                notes.append({**note, "levels": levels})
         explicit = str(data["useSpRefine"])
         for item in materials:
             direct = explicit == str(item["id"])

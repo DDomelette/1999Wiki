@@ -8,13 +8,18 @@ import pytest
 
 from scripts.build_corpus import main
 from src.corpus.media_index import index_media, write_rows
-from src.corpus.parsers.psychube_detail import amplification
+from src.corpus.parsers.psychube_detail import amplification, section_titles
 from src.corpus.parsers.psychube_growth import growth_rules
 from src.corpus.psychube_dossier import select_records
 from src.corpus.psychube_markdown import render_body, render_dossier
 
 
 LUA = """
+html:wikitext('印象'):tag('small'):wikitext(' Impression')
+html:wikitext('增幅'):tag('small'):wikitext(' Amplify')
+html:wikitext('详情'):tag('small'):wikitext(' Detail')
+html:wikitext('升维素材'):tag('small'):wikitext(' Materials')
+html:wikitext('印刻'):tag('small'):wikitext(' Engrave')
 local material_map = {
     [4] = { {['level']=1, ['cost']='1#40#2', ['scoreCost']=12} },
 }
@@ -39,7 +44,7 @@ for level=break_level[i]+1,break_level[i+1] do end
 def snapshot(folder, *, wrong_rate=False):
     folder.mkdir()
     hero = dict(id=11, name="甲", name_en="A", rare=4, isExpEquip=0, isSpRefine=0, tag="2", desc="印象",
-                icon="11", strengthType=11, skillType=11, skillName="", characterId="8", upperLimit=0,
+                icon="11", strengthType=11, skillType=11, skillName="", characterId="8", upperLimit=1,
                 amplify=5, useSpRefine="13", sources="")
     hero["equip_strengthen"] = {"strengthType": 11, "atk": 100, "hp": 20, "def": 15, "mdef": 25}
     hero["equip_break_attr"] = [{"id": 11, "breakLevel": i, "hp": 10 + i} for i in range(2)]
@@ -114,14 +119,29 @@ def test_sample_build_and_round_trip(tmp_path):
     assert doc["totals"]["ascension"]["item:1/40"]["quantity"] == 2
     amp = doc["amplification"]
     assert len(amp["unverified_baseDesc2"]) == 2 and "待验证" not in md
-    assert "【乙】和【火】提升7%" in md and md.count("状态解释") == 1
+    assert "【乙】和[【火】](#火)提升7%" in md and md.count("状态解释") == 1
+    assert md.index("### 增幅 1") < md.index("#### 火") < md.index("### 增幅 2")
+    assert amp["statuses"][0]["levels"] == [1, 2]
+    assert "**是否限定**　是" in md and "图鉴标记" not in md
+    for heading in ("详情 / Detail", "增幅 / Amplify", "印象 / Impression", "印刻 / Engrave", "升维素材 / Materials"):
+        assert "## " + heading in md
+    assert "| 等级区间 | hp |" in md and "| 2～3 级 | +1.1% |" in md
+    assert "累计强化利齿子儿" in md and "表中基础属性" not in md
+    body = render_body(doc)
+    assert (out / "audit/body-preview.md").read_text(encoding="utf8") == body + "\n"
+    assert "甲在 2～3 级的额外属性为hp +1.1%。" in body
+    assert "甲 1 级升维消耗粉末 ×2、12 利齿子儿。" in body
+    assert "甲强化至 3 级累计消耗 6 经验、2 利齿子儿。" in body
+    assert "### 甲 · 增幅 2" in body and body.count("状态解释") == 2
+    assert all(s not in body for s in ("原页未填", "来源与修订", "## 图片", "|", "](#", "命中本地索引"))
     assert not amp["changes"][0]["wording_changed"]
     assert amp["changes"][0]["values_before"] == ["5%"]
     assert amp["materials"][0]["via"] == "useSpRefine"
     assert doc["sources"]["模块:Equip/Infobox"]["revision"] == 7
     assert "https://" not in md + json.dumps(doc)
     assert manifest["media"]["by_status"] == {"source_only": 1, "unmatched": 5}
-    assert "1 处仅有来源哈希" in md
+    assert "仅有来源哈希" not in md
+    assert "1 处仅有来源哈希" in (out / "README.md").read_text(encoding="utf8")
     links = [json.loads(s) for s in (out / "relations/links.jsonl").read_text(encoding="utf8").splitlines()]
     assert next(r for r in links if r["predicate"] == "mentions_psychube")["levels"] == [1, 2]
     assert next(r for r in links if r["predicate"] == "refine_material")["object"] == "psych:13"
@@ -133,6 +153,34 @@ def test_bad_growth_blocks_publication(tmp_path):
     with pytest.raises(SystemExit):
         main(snapshot(tmp_path / "test", wrong_rate=True) + ["--id", "11"])
     assert not (tmp_path / "out/manifest.json").exists()
+
+
+def test_section_titles_follow_literal_module_text():
+    titles = section_titles("-- html:wikitext('印象'):tag('small'):wikitext(' Invalid')\n" + LUA)
+    assert titles["印象"]["source_ref"] == {"source": "模块:Equip/Infobox", "path": "wikitext@L3"}
+    assert section_titles(LUA.replace("Impression", "Impressions"))["印象"]["en"] == "Impressions"
+    assert not section_titles("html:wikitext('印象'):wikitext('No label')")
+    with pytest.raises(ValueError, match="英文标题不一致"):
+        section_titles(LUA + "html:wikitext('印象'):tag('small'):wikitext(' Different')")
+
+
+def test_status_is_attached_only_to_levels_that_reference_it(tmp_path):
+    raw = tmp_path / "test"
+    args = snapshot(raw) + ["--id", "11"]
+    pages = raw / "data_pages.jsonl"
+    entries = [json.loads(line) for line in pages.read_text(encoding="utf8").splitlines()]
+    page = next(item for item in entries if item["title"] == "Data:Psych/11.json")
+    page["content"] = page["content"].replace("{{s|火}}", "其他", 1)
+    page["content_sha256"] = hashlib.sha256(page["content"].encode()).hexdigest()
+    write_rows(pages, entries)
+    main(args)
+    out = tmp_path / "out"
+    doc = json.loads((out / "entities/psychubes/11-甲.json").read_text(encoding="utf8"))
+    assert doc["amplification"]["statuses"][0]["levels"] == [2]
+    md = render_dossier(doc)
+    assert md.index("#### 火") > md.index("### 增幅 2")
+    body = render_body(doc)
+    assert body.count("状态解释") == 1 and body.index("状态解释") > body.index("### 甲 · 增幅 2")
 
 
 def _with_local_images(tmp_path):
@@ -167,10 +215,11 @@ def test_offline_links_follow_verified_bytes_and_stay_out_of_retrieval(tmp_path)
     markdown = moved / row["markdown"]
     text = markdown.read_text(encoding="utf8")
     assert text == render_dossier(doc, previews=row["previews"])
+    assert "命中本地索引" not in text
     assert "## 图片" not in render_body(doc) and "media/previews" not in render_body(doc)
     assert "media/previews" not in json.dumps(doc)
     assert str(tmp_path) not in text and "https://" not in text
-    links = re.findall(r"\[(.*?)\]\((.*?)\)", text)
+    links = re.findall(r"\[(.*?)\]\((.*?)\)", text.split("## 图片\n")[1])
     assert [name for name, _ in links] == ["心相立绘", "心相图标"]
     assert manifest["counts"]["preview_links"] == len(links)
     assert len(set(row["previews"].values())) == 1

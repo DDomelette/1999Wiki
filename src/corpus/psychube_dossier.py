@@ -14,11 +14,12 @@ from .media_preview import export_image_previews
 from .parsers.effects import plain
 from .parsers.psychube import INFOBOX, WIKI_PAGES, review_ascension
 from .parsers.psychube_detail import (
-    CHAR_MAP, acquisitions, amplification, artwork, profile, recommendations, register_links, version_titles,
+    CHAR_MAP, acquisitions, amplification, artwork, profile, recommendations, register_links, section_titles,
+    version_titles,
 )
 from .parsers.psychube_growth import KEY_MAP, growth, growth_rules
 from .parsers.versions import VERSION, parse_versions
-from .psychube_markdown import render_dossier, render_index
+from .psychube_markdown import render_body, render_dossier, render_index
 from .relations import export_registry, psychube_registry
 from .times import export_times, psychube_times
 
@@ -119,7 +120,9 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
     pages.update(name for v in versions.values() for name in version_titles(v))
     src.index(WIKI, pages)
     times = psychube_times(src, review, registry)
-    rules = growth_rules(src.record(INFOBOX, wiki=True))
+    lua = src.record(INFOBOX, wiki=True)
+    rules = growth_rules(lua)
+    headings = section_titles(lua)
     names = {r["name"]: r["id"] for r in full["records"] if r["kind"] == "psychube"}
     if len(names) != sum(r["kind"] == "psychube" for r in full["records"]):
         raise ValueError("心相名称重复，需要核对版本收录和增幅引用")
@@ -138,6 +141,7 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
         version = versions.get(time["version_membership"]["value"])
         doc = {
             "schema": "corpus-v2-psychube/v1", "source_snapshot": root.name,
+            "section_titles": headings,
             "psychube": profile(src, data, title), "time": time, "acquisitions": acquisitions(src, data, version),
             "impression": {"text": plain(data["desc"]), "raw": data["desc"], "source_ref": src.ref(title, "$.desc")},
             "growth": progression, "ascensions": stages, "totals": _totals(progression, stages),
@@ -165,6 +169,10 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
         "registry": export_registry(registry, out), "times": export_times(src, out, times),
     }
     write_json(out / "audit/verification.json", {"documents": docs, "source_issues": src.issues})
+    with (out / "audit/body-preview.md").open("w", encoding="utf8", newline="\n") as stream:
+        for entry in docs:
+            document = json.loads((out / entry["entity"]).read_text(encoding="utf8"))
+            stream.write(render_body(document) + "\n")
     (out / "README.md").write_text(render_index(manifest), encoding="utf8", newline="\n")
     publish_manifest(out, manifest)
     print("心相样本", counts, manifest["media"]["by_status"])
