@@ -5,20 +5,22 @@ import argparse
 import json
 import re
 import sys
-import unicodedata
 from collections import Counter, defaultdict
-from copy import copy
-from datetime import date
 from html import unescape
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.corpus.character_media import bind_document
-from src.corpus.media_index import MediaIndex
+from src.corpus.dossier_markdown import entry_lines
+from src.corpus.dossier_media import asset, bind_document, item_images, material_images, with_media
+from src.corpus.parsers.effects import STATUS_TEMPLATE as STATUS_TEMPLATE
+from src.corpus.parsers.effects import BUFF_TYPES, STATUSES, entry, fields, plain, status_notes
+from src.corpus.core.snapshot import MANIFEST as MANIFEST, Snapshot as CorpusSnapshot, file_title as file_title
+from src.corpus.core.temporal import calendar_date, version_label
 from src.corpus.parsers.material import resolve_material
-from src.huiji_rag.text import clean_huiji_text, split_wikitext_top_level
+from src.corpus.parsers.templates import named_wiki_params, wiki_template_end
+from src.corpus.parsers.versions import VERSION, membership, parse_versions
 from src.huiji_rag.normalizer import expected_voice_filename
 from src.huiji_rag.source import resolve_raw_snapshot
 
@@ -28,8 +30,6 @@ DOCUMENT_SCHEMA = "huiji-character-document/v3"
 CHAR_MAP = "Data:Char/map.json"
 MODULE = "模块:Character/Infobox"
 KEY_MAP = "模块:Util/KeyMap"
-STATUSES = "Data:Skill eff desc.json"
-BUFF_TYPES = "Data:Skill buff desc.json"
 EXTRA = "Data:CharExtraInfo.json"
 EXTRA_MODULE = "模块:Character/Extrainfo"
 BATTLE_TAGS = "Data:Character battle tag.json"
@@ -49,9 +49,8 @@ WEAPONS = "Data:Fight eziozhuangbei.json"
 WEAPON_ICONS = "Data:Fight eziozhuangbei icon.json"
 ABILITIES = "Data:Hero3124 skill talent.json"
 WIKI_SHARED = {
-    "模板:角色数据", MODULE, EXTRA_MODULE, KEY_MAP, "模块:Version", OVERWRITE, ASSASSINS_MODULE, WEAPON_PAGE, ABILITY_PAGE,
+    "模板:角色数据", MODULE, EXTRA_MODULE, KEY_MAP, VERSION, OVERWRITE, ASSASSINS_MODULE, WEAPON_PAGE, ABILITY_PAGE,
 }
-MANIFEST = "resources_manifest.jsonl"
 SKILL_TYPE_NAMES = {
     1: "攻击", 2: "攻击", 3: "减益", 4: "增益", 5: "反制", 6: "治疗",
     9: "吟诵", 11: "特殊咒语", 13: "临场应变", 14: "交感能量",
@@ -63,12 +62,10 @@ VOICE_FIELDS = {
 }
 PAGE_AUDIO = {"英": "en", "简中": "zh", "日": "jp", "韩": "kr"}
 BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-STATUS_TEMPLATE = re.compile(r"\{\{s\|([^|{}]+)(?:\|[^{}]*)?\}\}")
 SKILL_TEMPLATE = re.compile(r"\{\{\s*sk\s*\|\s*([^|{}\n]+?)(?:\|([^|{}\n]+))?\s*\}\}", re.IGNORECASE)
 CHARACTER_TEMPLATE = re.compile(r"\{\{\s*char\s*\|\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILEPATH_TEMPLATE = re.compile(r"\{\{\s*filepath\s*:\s*([^|{}\n]+?)\s*\}\}", re.IGNORECASE)
 FILE_LINK = r"\[\[File:([^|\]]+)(?:\|([^\]]*))?\]\]"
-WIKI_TEMPLATE_BRACES = re.compile(r"\{\{|\}\}")
 LUA_EXTRA_TOKEN = re.compile(
     r"(?P<comment>--(?:\[(?P<comment_pad>=*)\[.*?\](?P=comment_pad)\]|[^\r\n]*))"
     r"""|\[\s*(?:'(?P<single_key>[^']+)'|"(?P<double_key>[^"]+)"|(?P<number_key>\d+))\s*\]\s*="""
@@ -85,16 +82,11 @@ EXTRA_STATS = (
 )
 
 
-class Snapshot:
+class Snapshot(CorpusSnapshot):
+    """Compatibility adapter for scripts that select character wiki pages by name."""
+
     def __init__(self, root: Path, name=DEFAULT_CHARACTER, *, media_locations=None):
-        self.root = root
-        self.media_catalog = MediaIndex.load(media_locations)
-        self.sources = {}
-        self.issues = []
-        self.offsets = {}
-        self.cache = {}
-        self.resources = None
-        self.index("data_pages.jsonl")
+        super().__init__(root, media_locations=media_locations)
         if name is not None:
             self.index_characters([name] if isinstance(name, str) else name)
 
@@ -102,159 +94,13 @@ class Snapshot:
         self.index("wikitext.jsonl", WIKI_SHARED.union(names))
 
     def for_character(self):
-        """Share source indexes while keeping each character's evidence independent."""
         if self.resources is None:
             self.resources = self.media_index()
-        snapshot = copy(self)
-        snapshot.cache = {}
-        snapshot.sources = {}
-        snapshot.issues = list(self.issues)
-        return snapshot
-
-    def index(self, filename, titles=None):
-        """Index line offsets. Retain the latest revision of a uniquely identified page."""
-        path = self.root / filename
-        title_pattern = re.compile(rb'"title"\s*:\s*("(?:\\.|[^"\\])*")')
-        offset = 0
-        with path.open("rb") as file:
-            for number, line in enumerate(file, 1):
-                start, offset = offset, offset + len(line)
-                # The wrapper title is outside the escaped content string.
-                match = title_pattern.search(line)
-                if not match:
-                    continue
-                title = json.loads(match[1])
-                if titles is not None and title not in titles:
-                    continue
-                row = json.loads(line)
-                if row.get("title") != title:
-                    raise ValueError(f"Unexpected wrapper title at {filename}:{number}")
-                identity = (row["site"], row["pageid"])
-                revision = int(row["revid"])
-                digest = row["content_sha256"]
-                key = (filename, title)
-                current = self.offsets.get(key)
-                if current and current["identity"] != identity:
-                    current["conflict"] = "同名来源对应多个页面身份"
-                    continue
-                if current and current["revision"] == revision and current["digest"] != digest:
-                    current["conflict"] = "同一修订存在不同内容"
-                    continue
-                if current and (current.get("conflict") or current["revision"] >= revision):
-                    continue
-                self.offsets[key] = {
-                    "identity": identity, "revision": revision, "digest": digest,
-                    "start": start, "line": number,
-                }
-
-    def issue(self, source, path, message):
-        evidence = {"source": source, "path": path, "message": message}
-        if evidence not in self.issues:
-            self.issues.append(evidence)
-
-    def record(self, title, *, wiki=False, report_missing=True):
-        filename = "wikitext.jsonl" if wiki else "data_pages.jsonl"
-        key = (filename, title)
-        if key in self.cache:
-            return self.cache[key]
-        location = self.offsets.get(key)
-        if location is None:
-            if report_missing:
-                self.issue(title, "$", "本地快照缺少源页")
-            return None
-        if location.get("conflict"):
-            self.issue(title, "$", location["conflict"])
-            return None
-        with (self.root / filename).open("rb") as file:
-            file.seek(location["start"])
-            row = json.loads(file.readline())
-        if row.get("json_valid") is False:
-            self.issue(title, "$", "源页的 JSON 校验失败")
-            return None
-        try:
-            content = row["content"] if wiki else json.loads(row["content"])
-        except json.JSONDecodeError:
-            self.issue(title, "$", "源页的 JSON 无法解析")
-            return None
-        self.sources[title] = {
-            "file": filename, "line": location["line"], "site": row["site"], "page_id": row["pageid"],
-            "revision": row["revid"], "url": row["source_url"], "content_sha256": row["content_sha256"],
-            "revision_timestamp": row.get("timestamp"), "fetched_at": row.get("fetched_at"),
-        }
-        self.cache[key] = content
-        return content
-
-    def ref(self, title, path):
-        return {"source": title, "path": path}
-
-    def media_index(self):
-        catalog = {}
-        path = self.root / MANIFEST
-        if not path.is_file():
-            self.issue(MANIFEST, "$", "本地快照缺少资源清单")
-            return catalog
-        with path.open(encoding="utf-8-sig") as stream:
-            for line, raw in enumerate(stream, 1):
-                if not raw.strip():
-                    continue
-                row = json.loads(raw)
-                key = (row["site"], file_title(row["name"]))
-                last = catalog.get(key)
-                seen_at = row.get("seen_at") or ""
-                if last and last["seen_at"] > seen_at:
-                    continue
-                identity = (row.get("sha1"), row.get("mime"), row.get("size"))
-                if last and last["seen_at"] == seen_at and last["identity"] != identity:
-                    last["ambiguous"] = True
-                    continue
-                if last and last["seen_at"] == seen_at:
-                    continue
-                catalog[key] = {
-                    "title": row["title"], "name": row["name"], "seen_at": seen_at,
-                    "identity": identity, "line": line, "url": row.get("url"),
-                }
-        return catalog
-
-    def resource(self, site, filename, media_type):
-        if self.resources is None:
-            self.resources = self.media_index()
-        if not self.resources:
-            return None
-        row = self.resources.get((site, file_title(filename)))
-        if not row or row.get("ambiguous"):
-            detail = "存在同时间的冲突资源" if row else "资源清单缺少对应文件"
-            self.issue(MANIFEST, f"文件.{filename}", detail)
-            return None
-        sha1, mime, size = row["identity"]
-        if not re.fullmatch(r"[0-9a-fA-F]{40}", sha1 or "") or not (mime or "").startswith(f"{media_type}/"):
-            self.issue(MANIFEST, f"文件.{filename}", f"资源哈希或 {media_type} 类型待核对")
-            return None
-        title = row["title"]
-        self.sources[title] = {
-            "file": MANIFEST, "line": row["line"], "site": site, "url": row["url"], "sha1": sha1.lower(), "size": size,
-            "mime": mime, "seen_at": row["seen_at"],
-        }
-        return {"filename": row["name"], "mime": mime, "source_ref": self.ref(title, "$.sha1")}
-
-
-def file_title(filename):
-    # MediaWiki treats underscores as spaces and capitalizes a file title's first letter.
-    title = unicodedata.normalize("NFC", filename).replace("_", " ").strip()
-    # A 剧情立绘 parameter can contain a full wiki title while the manifest stores a bare name.
-    title = re.sub(r"^(?:File|文件):\s*", "", title, flags=re.IGNORECASE)
-    return title[:1].upper() + title[1:]
-
-
-def asset(filename, role, label, **details):
-    return {"filename": filename, "role": role, "label": label, **details}
+        return self.for_entity()
 
 
 def badge_label(label, type_name):
     return f"{label}（{type_name}）" if type_name else label
-
-
-def fields(value, delimiter="|"):
-    return [part.strip() for part in str(value or "").split(delimiter) if part.strip()]
 
 
 def online_flag(role):
@@ -320,46 +166,6 @@ def character_scopes(snapshot):
                         for other, shared in sorted(matches.items())],
         }
     return scopes
-
-
-def entry(title, text="", *, refs=(), children=(), kind=None, **details):
-    item = {"title": title, "text": text, "source_refs": list(refs)}
-    if kind:
-        item["kind"] = kind
-    if details:
-        item["data"] = details
-    if children:
-        item["entries"] = list(children)
-    return item
-
-
-def plain(value):
-    text = STATUS_TEMPLATE.sub(r"【\1】", str(value or ""))
-    text = text.replace("{{!}}", "|")
-    text = re.sub(r"【([^】]+)<id:\d+>】", r"【\1】", text)
-    return clean_huiji_text(text)
-
-
-def wiki_template_end(text, start):
-    depth = 0
-    for token in WIKI_TEMPLATE_BRACES.finditer(text, start):
-        depth += 1 if token[0] == "{{" else -1
-        if depth == 0:
-            return token.end()
-    return None
-
-
-def named_wiki_params(body, separator):
-    params = {}
-    current_key = None
-    for part in split_wikitext_top_level(body, separator):
-        key, assignment, value = part.partition("=")
-        if assignment and key.strip() and "\n" not in key:
-            current_key = key.strip()
-            params[current_key] = value
-        elif current_key is not None:
-            params[current_key] += separator + part
-    return {key: value.strip() for key, value in params.items()}
 
 
 def wiki_params(content, name):
@@ -448,66 +254,12 @@ class CharacterDocument:
         return self.extra.get(key), self.src.ref(EXTRA, f"$.{self.name}.{key}")
 
     def with_media(self, item, assets, *, media_type="image"):
-        site = self.src.sources[self.title]["site"]
-        links = []
-        for spec in assets:
-            resource = self.src.resource(site, spec["filename"], media_type)
-            links.append({**spec, **(resource or {})})
-        if links:
-            media = item.setdefault("media", {})
-            media.setdefault("images" if media_type == "image" else "audio", []).extend(links)
-        return item
+        return with_media(self.src, self.title, item, assets, media_type=media_type)
 
-    @staticmethod
-    def item_images(data, prefix, *, label=None, **details):
-        name = label or data["name"]
-        if not data.get("icon"):
-            return []
-        return [
-            asset(f"bgequip{(data.get('rare') or 0) + 1}.png", "item_frame", f"{name}底框", **details),
-            asset(f"{prefix}{data['icon']}.png", "item_icon", name, **details),
-        ]
+    item_images = staticmethod(item_images)
 
     def status_notes(self, raw, status_code=None):
-        notes = []
-        hints = set(fields(status_code, "#"))
-        names = dict.fromkeys(m[1].strip() for m in STATUS_TEMPLATE.finditer(str(raw or "")))
-        for name in names:
-            row = self.statuses.get(name)
-            path = f"$[{json.dumps(name, ensure_ascii=False)}]"
-            if isinstance(row, list):
-                options = [(i, candidate) for i, candidate in enumerate(row)
-                           if isinstance(candidate, dict) and candidate.get("id") is not None]
-                matches = [(i, candidate) for i, candidate in options if str(candidate["id"]) in hints]
-                if len(options) == 1 or len(matches) == 1:
-                    index, row = (matches or options)[0]
-                    path += f"[{index}]"
-                else:
-                    candidates = [
-                        {"status_id": item["id"], "description": plain(item.get("desc")),
-                         "type": item.get("type"), "source_ref": self.src.ref(STATUSES, f"{path}[{i}]")}
-                        for i, item in options
-                    ]
-                    descriptions = {item["description"] for item in candidates}
-                    explanation = "存在同名定义，具体版本待核对。"
-                    if len(descriptions) == 1 and (common := next(iter(descriptions))):
-                        explanation = f"{common}（同名定义的说明一致，编号待核对）"
-                    notes.append(entry(name.split("<id:", 1)[0], explanation, raw_name=name,
-                                       refs=[self.src.ref(STATUSES, path)], kind="status_reference",
-                                       resolution_status="ambiguous", candidates=candidates))
-                    continue
-            # Character/Buff displays an undecorated label when the named definition has no description.
-            if not isinstance(row, dict) or not row.get("desc"):
-                continue
-            buff_type = str(row.get("type", ""))
-            references = [self.src.ref(STATUSES, path)]
-            if buff_type in self.buff_types:
-                references.append(self.src.ref(BUFF_TYPES, f'$["{buff_type}"]'))
-            category = self.buff_types.get(buff_type)
-            text = " · ".join(filter(None, [category, plain(row["desc"])]))
-            notes.append(entry(name.split("<id:", 1)[0], text, refs=references,
-                               kind="status", status_id=row["id"], category=category))
-        return notes
+        return status_notes(self.src, self.statuses, self.buff_types, raw, status_code)
 
     def resolve_skill_reference(self, selector, target):
         match = re.fullmatch(r"(\d+)(?:<(\d+)>)?", selector)
@@ -656,8 +408,7 @@ class CharacterDocument:
             record = self.src.record(material["source_ref"]["source"])
             if not record or str(record.get("id")) != f"{kind}/{identifier}":
                 continue
-            images.extend(self.item_images(record, "Item-" if kind == 1 else "currencyItem-",
-                                           item_type=kind, item_id=identifier))
+            images.extend(material_images(record, kind, identifier))
         return self.with_media(item, images)
 
     def skill(self, skill_id, link_ref, *, embedded=True, label="神秘术"):
@@ -1050,14 +801,11 @@ class CharacterDocument:
                 self.src.issue(KEY_MAP, f"{table}.{key}", "分类名称未找到")
             return match[1] if match else None
 
-        version_source = self.src.record("模块:Version", wiki=True) or ""
-        version = next((
-            match[1] for block in re.split(r"(?=\{\s*\['编号'\])", version_source)
-            if (roster := re.search(r"\['角色'\]\s*=\s*\{([^}]*)\}", block, re.S))
-            and f"'{self.name}'" in roster[1] and (match := re.search(r"\['编号'\]\s*=\s*'([^']+)'", block))
-        ), "")
+        version_source = self.src.record(VERSION, wiki=True)
+        versions = parse_versions(version_source) if version_source else ()
+        version = membership(versions, "character", self.name)["value"]
         release_date = self.params.get("实装日期")
-        match = re.fullmatch(r"(\d{4})年(\d{1,2})月(\d{1,2})日", release_date or "")
+        released = calendar_date(release_date)
         identity = {
             "id": self.id, "name": self.name, "name_en": self.role["nameEng"],
             "profile_sources": [self.title, self.name], "rarity": self.role["rare"] + 1,
@@ -1066,7 +814,7 @@ class CharacterDocument:
             "character_type_id": self.role["heroType"], "character_type": label("hero_type_map", self.role["heroType"]),
             "birthday": self.role.get("roleBirthday"), "gender_id": self.role.get("gender"),
             "is_online": online_flag(self.role),
-            "release_date": date(*map(int, match.groups())).isoformat() if match else None,
+            "release_date": released["value"] if released["precision"] == "day" else None,
             "release_version": version or None, "is_sp": self.role.get("isSP"),
             "original_character_id": self.role.get("oriHeroId") or None,
             "sp_name": self.role.get("spName") or None, "stat_share": self.role.get("statShare"),
@@ -1077,7 +825,7 @@ class CharacterDocument:
         }
         date_refs = ([self.param_ref("实装日期")] if release_date else [])
         if version:
-            date_refs.append(self.src.ref("模块:Version", self.name))
+            date_refs.append(self.src.ref(VERSION, self.name))
         identity["source_refs"].extend(date_refs)
         tags = {str(row["id"]): row for row in (self.src.record(BATTLE_TAGS) or {}).values()}
         tag_rows = [
@@ -1157,9 +905,11 @@ class CharacterDocument:
         exchange = entry("兑换说明", plain(self.role["desc2"]), refs=[self.char_ref("$.desc2")])
         result.append(self.with_media(exchange, [asset(f"Item_hero-{self.id}.png", "exchange_icon", "兑换图标")]))
         if release_date or version:
-            version_label = f"{version}版本" if re.fullmatch(r"\d+(?:\.\d+)+", version) else version
             title = "实装日期" if release_date else "版本收录"
-            text = " · ".join(filter(None, [release_date, version_label]))
+            display = release_date
+            if release_date and released["status"] != "ok":
+                display = "待核对（原页填写“" + release_date + "”）"
+            text = " · ".join(filter(None, [display, version_label(version)]))
             result.append(entry(title, text if release_date else f"{text}（原页未填实装日期）", refs=date_refs))
         role_description, role_ref = self.extra_field("role")
         note = self.text_entry("战斗定位", role_description, role_ref) if role_description else entry("战斗定位")
@@ -2110,30 +1860,10 @@ def render_markdown(document):
     if char.get("is_online") is False:
         lines.extend(["> **未实装参考档案** · 当前快照标记为未实装。版本收录和技能配置不代表正式服可用。", ""])
 
-    def write_entry(item, indent=0):
-        margin = " " * indent
-        lines.append(f"{margin}- **{item['title']}**")
-        paragraph_labels = item.get("data", {}).get("paragraph_labels", ())
-        for index, text_line in enumerate(item["text"].splitlines()):
-            if item.get("kind") == "voice" or "step_id" in item.get("data", {}):
-                text_line = text_line.replace("<", "&lt;").replace(">", "&gt;")
-            text_line = re.sub(r"(?<=[\w%】）)])\*(?=[+-]?\d)", r"\\*", text_line)
-            if index < len(paragraph_labels):
-                text_line = f"**{paragraph_labels[index]}** {text_line}"
-            lines.append(f"{margin}  {text_line}" if text_line else "")
-        for child in item.get("entries", []):
-            write_entry(child, indent + 2)
-        for key, title in (("images", "图片"), ("audio", "音频")):
-            links = item.get("media", {}).get(key, [])
-            labels = dict.fromkeys(link["label"] for link in links if link.get("source_ref"))
-            if labels:
-                label_text = " · ".join(labels)
-                lines.extend([f"{margin}  - **{title}**", f"{margin}    {label_text}"])
-
     for section in document["sections"]:
         lines.extend([f"## {section['title']}", ""])
         for item in section["entries"]:
-            write_entry(item)
+            lines.extend(entry_lines(item))
         lines.append("")
     if document["unresolved"]:
         lines.extend(["## 待核对", ""])

@@ -71,11 +71,23 @@ def coverage_gaps(character, nodes, section_counts):
     return list(dict.fromkeys(gaps))
 
 
-def audit(root, *, on_document=None, snapshot=None):
+def audit(root, *, on_document=None, snapshot=None, selected_ids=None, reuse=None):
     snapshot = snapshot or Snapshot(root, name=None)
     mapping = snapshot.record(CHAR_MAP)["id"]
     scopes = character_scopes(snapshot)
-    snapshot.index_characters(mapping.values())
+    # Identity matching needs the whole roster even when only one document is requested.
+    selected = mapping
+    if selected_ids is not None:
+        requested = set(selected_ids)
+        if not requested:
+            raise ValueError("请至少指定一个角色编号")
+        for identifier in sorted(requested):
+            if identifier not in scopes:
+                raise ValueError(f"角色索引缺少编号 {identifier}")
+            if scopes[identifier]["scope"] in {"placeholder", "reused"}:
+                raise ValueError(f"角色 {identifier} 是占位或复用记录，不能单独生成档案")
+        selected = {key: name for key, name in mapping.items() if int(key) in requested}
+    snapshot.index_characters(selected.values())
     source_tags = snapshot.record(BATTLE_TAGS)
     tag_catalog = {tag["id"]: {**tag, "characters": []} for tag in source_tags.values()}
     data_titles = {
@@ -84,7 +96,7 @@ def audit(root, *, on_document=None, snapshot=None):
     }
     shared_sources = {title: snapshot.sources[title] for title in (CHAR_MAP, BATTLE_TAGS)}
     results = []
-    for identifier, name in mapping.items():
+    for identifier, name in selected.items():
         title = f"Data:Char/{identifier}.json"
         decision = scopes[int(identifier)]
         scope = decision["scope"]
@@ -110,7 +122,9 @@ def audit(root, *, on_document=None, snapshot=None):
                 key for key, value in character.params.items()
                 if value and re.fullmatch(r"(?:extraCard|euphoriaCard)\w*", key)
             ]
-            document = character.build()
+            document = reuse(character, scope) if reuse is not None else None
+            if document is None:
+                document = character.build()
             markdown = render_markdown(document)
             nodes = [node for section in document["sections"] for node in entries(section["entries"])]
             issues = document["unresolved"]
@@ -144,6 +158,7 @@ def audit(root, *, on_document=None, snapshot=None):
         results.append(summary)
     return {
         "snapshot": root.name,
+        **({"selected_ids": sorted(requested)} if selected_ids is not None else {}),
         "source_index": shared_sources,
         "numeric_data_pages": len(data_titles),
         "unmapped_data_pages": sorted(data_titles - {f"Data:Char/{key}.json" for key in mapping}),
@@ -159,16 +174,18 @@ def render_report(report):
     mechanics = [tag for tag in tags if tag["typeid"] == "3"]
     generated = [role for role in roles if role["status"] == "generated"]
     outcomes = Counter(role["status"] for role in roles)
+    subset = "selected_ids" in report
+    scope = "本次选取" if subset else "灰机角色索引含"
     lines = [
-        "# 灰机全量角色机制与生成检查", "",
+        "# 指定角色机制与生成检查" if subset else "# 灰机全量角色机制与生成检查", "",
         f"快照 `{report['snapshot']}`。共 {report['numeric_data_pages']} 个数字编号 Data 页，"
-        f"灰机角色索引含 {len(roles)} 条记录。正式档案 {outcomes['generated']} 份，"
+        f"{scope} {len(roles)} 条记录。正式档案 {outcomes['generated']} 份，"
         f"未实装参考档案 {outcomes['reference']} 份，复用记录 {outcomes['reused']} 条，"
         f"占位 {outcomes['placeholder']} 条，失败 {outcomes['failed']} 条。", "",
         "战斗标签、机制和文档统计仅包含正式档案。", "",
         f"角色实际使用了 {len(names)} 个去重后的战斗标签名称。"
         f"下表列出标签表中 `typeid = 3` 的 {len(mechanics)} 个标签，"
-        f"其中 {sum(bool(tag['characters']) for tag in mechanics)} 个在角色索引中已使用。"
+        f"其中 {sum(bool(tag['characters']) for tag in mechanics)} 个在{'所选角色' if subset else '角色索引'}中已使用。"
         "同一角色可以同时拥有多个标签。JSON 包含全部标签以及逐角色结果。", "",
         "| 标签 | 角色数 | 角色 |", "| --- | ---: | --- |",
     ]
@@ -188,7 +205,7 @@ def render_report(report):
     lines.extend([
         "", "## 生成结果", "",
         f"Markdown 长度介于 {min(role['markdown_chars'] for role in generated):,} 与 "
-        f"{max(role['markdown_chars'] for role in generated):,} 字符之间。" if generated else "没有完成生成的角色。",
+        f"{max(role['markdown_chars'] for role in generated):,} 字符之间。" if generated else "本次未生成正式角色档案。",
         "字符数包含媒体链接与来源记录。各栏目条目数和神秘术记录数见 JSON。", "",
         f"有 {sum(bool(role['media_issues']) for role in generated)} 份文档含媒体待核对项，"
         f"{sum(bool(role['other_issues']) for role in generated)} 份含其他待核对项。", "",

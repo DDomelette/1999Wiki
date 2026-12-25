@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import re
 
+from .lua import tokens as _tokens
 from .material import resolve_material
 
 
@@ -11,27 +12,6 @@ INFOBOX = "模块:Equip/Infobox"
 LIST = "模块:Equip/List"
 PSYCH_MAP = "Data:Psych/map.json"
 WIKI_PAGES = {INFOBOX, LIST}
-
-# Tokenize only the literal subset needed here. Ignore comments, keep strings opaque
-# and retain line numbers so the reader can verify a field in the exact revision.
-_TOKEN = re.compile(
-    r"(?P<comment>--(?:\[(?P<c>=*)\[.*?\](?P=c)\]|[^\n]*))"
-    r"|\[(?P<s>=*)\[.*?\](?P=s)\]"
-    r"""|(?P<string>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')"""
-    r"|\w+|\.\.|==|\S", re.S,
-)
-
-
-def _tokens(lua):
-    result = []
-    for token in _TOKEN.finditer(lua):
-        if token["comment"] is not None:
-            continue
-        value = token[0]
-        if token["string"]:
-            value = '"' + value[1:-1] + '"'
-        result.append((value, token.start()))
-    return result
 
 
 def _unique(tokens, pattern):
