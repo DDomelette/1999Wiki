@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-25 · 阶段 2 在 `codex/corpus-psychube` 进行。当前入口为数据盘 `reviews/psychube-samples-005/README.md`，含 10 件心相和 6 份关联材料档案。切片前正文分别见 `audit/body-preview.md`、`audit/material-body-preview.md`。128 件心相已试跑。
+更新于 2026-12-25 · 阶段 2 在 `codex/corpus-psychube` 进行。当前入口为数据盘 `reviews/psychube-samples-006/README.md`，含 10 件心相和 6 份关联材料档案。切片前正文分别见 `audit/body-preview.md`、`audit/material-body-preview.md`。128 件心相已试跑。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -133,7 +133,8 @@ python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root 
 
 # 重建带离线图片的心相档案，目录名与位置索引中的 root 对应
 $mediaRoots = @('--media-root', "dec=$raw/assets", '--media-root', 'oct=D:/1999Wiki/data/huiji/incremental-20261020/assets')
-python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --output-dir "$batch/reviews/psychube-samples-recheck" `
+$har = 'D:/1999Wiki/temp/网页结构/心相-纯洁的棺床.har'
+python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --preview-har $har --output-dir "$batch/reviews/psychube-samples-recheck" `
   --id 1201 --id 1309 --id 1401 --id 1451 --id 1503 --id 1548 --id 1557 --id 1571 --id 1572 --id 1580
 
 # 活动、卡池和剧情纪年核对稿
@@ -160,6 +161,20 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 - [x] 保留完整原始记录，共用角色档案的条目和图片绑定结构。核对 6 份独立材料档案的正反向引用。
 - [ ] 复查未确认的增幅字段与各级实际消耗，调查早期心相获取途径。如有独立实装日期来源，核实后再补充。
 - [ ] 扩展到本快照的 128 件心相。核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。接入全量构建之前，先确认跨领域合并时不会重复统计同一条推荐或消耗。
+
+#### 与角色档案共用条目结构 · psychube-samples-006
+
+`64f7431` 生成心相 v4。网页用于确认图片和效果的归属。角色、心相和材料按同一套 [条目渲染逻辑](../../src/corpus/dossier_markdown.py) 展示 `sections[].entries`、子条目和媒体。心相与材料的 Markdown、JSON 分别保存在 `documents/{psychubes,materials}/` 和 `entities/{psychubes,materials}/`。
+
+- 基础资料包含心相身份和画廊。原 `art` 图片移到对应条目的 `media.images`。每档增幅展开增幅效果、直接状态和下一层定义。
+- 属性按关键等级列出。强化逐级保留基础属性、单级与累计消耗。每档升维的 `data.materials` 和图片记录对应材料编号及数量。增幅材料保留适用依据。材料详情沿用独立档案。
+- 可选参数 `--preview-har` 只读取本地图片响应。原图核对来源哈希，缩略图核对原始资源路径后单独记录 `preview.sha256`、格式及响应序号。两类预览均保存在批次内。位置索引、原图绑定和切片正文保持独立。批次只记录 HAR 摘要，不保存请求头或账号信息。
+
+本批 288 处图片引用中，213 处可离线打开，共 38 个文件。24 处来自原有本地索引，6 处来自 HAR 原图，183 处来自 HAR 缩略图。其余 75 处保留资源名称和来源哈希，包括饕餮、贪欲的图标与立绘。补齐原图后可按同一套哈希绑定重新生成。
+
+已检查 83 个产物的哈希、全部文档链接及图片，核对了 600 条成长记录和 40 条增幅效果。实体登记、关系表及两份切片前正文与 `005` 逐字节一致。另在临时目录验证了 128 件心相和 6 份材料的生成与链接。尚未切片入库。
+
+共用渲染后，81 项角色、心相、媒体和框架测试通过。临时重建的 139 份正式角色和 1 份参考角色与 `build-005` 的 282 个可比文件逐字节一致。以新脚本构建的临时批次作基线，增量与全量对照测试通过。
 
 #### 按 JSON 栏目展开 · psychube-samples-005
 
