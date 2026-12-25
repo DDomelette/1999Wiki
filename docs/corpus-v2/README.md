@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-25 · 阶段 2 在 `codex/corpus-psychube` 进行。数据盘 `build-006/README.md` 收录 128 件心相和材料引用统计，切片前正文见同批 `audit/body-preview.md`。角色基线仍为 `build-005`。阶段 3 已核对 228 个材料详情页，独立材料档案暂缓生成。
+更新于 2026-12-25 · 角色基线为 `build-005`，全量心相为 `build-006`。阶段 3 已核对 228 个材料详情页。独立材料档案目前只保留 6 份样本。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -16,7 +16,20 @@
 | 已接入 | 33 个版本。角色与心相分开保存实装日期和版本收录。活动、卡池与剧情见 `reviews/timeline-005/README.md`。 | [日期和版本](../../src/corpus/core/temporal.py) · [版本来源](../../src/corpus/parsers/versions.py) · [时间核对](../../src/corpus/timeline_review.py) |
 | 已生成 | `res1999_2026120223/build-006` 共 128 件心相，含 7,680 条逐级成长记录、585 条增幅效果。 | [心相构建](../../src/corpus/psychube_dossier.py) · [关联材料](../../src/corpus/material_dossier.py) · [全量核对](#阶段-2--心相档案) |
 
-第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
+### 数据盘查阅入口
+
+以下路径相对于 `data/processed/corpus-v2/res1999_2026120223/`。各目录从 `README.md` 进入。
+
+| 目录 | 用途 |
+| --- | --- |
+| `build-005/` | 角色基线。斯奈德单独保存在 `reference/`。 |
+| `build-006/` | 全量心相、材料引用统计和切片前正文 `audit/body-preview.md`。 |
+| `reviews/psychube-samples-006/` | 10 件心相和 6 份关联材料的双向链接样本。 |
+| `reviews/temporal-psychube/` | 128 件心相的升维规则、时间核对和本地回归测试输入。 |
+| `reviews/cross-domain-005/` | 按心相反查推荐角色，按物品反查消耗。 |
+| `reviews/timeline-005/` | 活动、卡池和剧情纪年的时间样本。 |
+
+`build-001` 至 `build-004` 保留用于历史对照。旧版心相样本、重复角色回归和早期核对稿已移出 `reviews/`。清理前的[样本记录和生成版本](https://github.com/DDomelette/1999Wiki/blob/0c97880eac000fefafbaa4ed9c7b553d0b7e8d8e/docs/corpus-v2/README.md)保存在 Git 中。
 
 ## 九个阶段的工作计划
 
@@ -54,7 +67,7 @@
 
 #### 日期与版本 · build-005
 
-角色见 `build-005/audit/time.md`，心相见 `reviews/temporal-psychube/audit/time.md`。两份核对表均可回到同批的结构化记录。心相核对稿覆盖完整索引，阶段 2 另存逐件档案样本。
+逐件档案的时间核对见 `build-005/audit/time.md` 和 `build-006/audit/time.md`。心相分类及升维规则的时间核对见 `reviews/temporal-psychube/audit/time.md`。
 
 | 文件 | 使用方式 |
 | --- | --- |
@@ -78,21 +91,21 @@
 
 **回归记录** `a0c7e5f` 生成角色与心相批次，`a1ef346` 补齐新版卡池表空格、中文文件前缀及带脚注的剧情字段。核对了三个清单共 308 个文件的大小与哈希。349 项相关测试和 1 项本地快照回归测试通过。增量与全量的时间记录、版本目录和核对表一致，心相升维 `review.json` 与上一批一致。
 
-#### 实体与依赖 · build-004
+#### 实体与依赖
 
-`1dcb009` 对同一快照生成了 `build-004` 和 `reviews/registry-psychube`。角色的 282 个档案和媒体文件与 `build-003` 相同。核对了两个清单的 293 和 6 个输出文件的大小与 SHA-256。新增表单独存放，保持档案正文不变。
+角色登记见 `build-005/relations/`。配套的心相升维关系见 `reviews/temporal-psychube/relations/`。
 
 | 每批文件 | 用法 |
 | --- | --- |
 | `relations/entities.jsonl` | `character:3120`、`psych:1548`、`item:2/3` 分别按角色、心相源表、物品类型和编号定位。名称供阅读。`kind` 单独区分心相、经验材料和增幅材料。相同名称不合并，SP 保留独立编号。 |
 | `relations/links.jsonl` | `recommends` 取角色的 `equipRec`，`original_character` 取 `oriHeroId`。`consumes` 按实际阶段记录数量及来源，包含章节和父级标题或升维等级。数量属于具体关系。 |
-| `relations/README.md` | 只统计该批次的关系。角色侧按 `scope` 分开正式和参考档案。跨领域合计查看 `reviews/cross-domain-004/README.md`。 |
+| `relations/README.md` | 只统计该批次的关系。角色侧按 `scope` 分开正式和参考档案。跨领域合计查看 `reviews/cross-domain-005/README.md`。 |
 | `audit/dependencies.json` | 由文件及标题反查直接读取者。依据站点、页号、修订和内容哈希判断变化。`version` 为空表示读取过但未找到，后续出现时需要重建。媒体清单及位置表按整表哈希判定。 |
 | `audit/rebuild.json` | 仅增量模式生成，列出复用、重建、移除的角色、变动页和全局原因。按每批新目录写出全套成果，保留基准目录。 |
 
 **核对结果** 角色侧登记 140 位角色、92 件推荐心相和 212 种物品。95 位正式角色有 129 条推荐，另有 2 条 SP 原版关联。正式角色有 12,279 条消耗记录，斯奈德另有 78 条。心相侧有 768 条升维消耗，分别记录每个阶段的偏振和货币。两批合并去重后共 490 个实体，其中 93 个编号在两边都出现。共用的「利齿子儿」关联 139 位正式角色、1 位参考角色和 128 件心相。收录范围只涵盖本次实际引用和心相索引，不代表完整的物品目录。
 
-**推荐和来源依赖的区别** 诺谛卡推荐「心音墓志铭」，角色正文读取该心相的数据页来展示增幅说明。升维消耗来自 `模块:Equip/Infobox`，只有心相核对稿使用该模块。仅修改升维配置时无需重新解析诺谛卡。角色依赖表记录 8,250 个来源页查找，其中有 9 个技能页缺失，涉及曲娘、葛天、珐琅眼、回声谣。原始缺项继续保留，不能据此断言对应技能不存在。
+**推荐和来源依赖的区别** 诺谛卡推荐「心音墓志铭」，角色正文读取该心相的数据页来展示增幅说明。升维消耗来自 `模块:Equip/Infobox`，心相升维核对稿和心相档案都使用该模块。仅修改升维配置时无需重新解析诺谛卡。角色依赖表记录 8,250 个来源页查找，其中有 9 个技能页缺失，涉及曲娘、葛天、珐琅眼、回声谣。原始缺项继续保留，不能据此断言对应技能不存在。
 
 **增量的边界** 使用 `--incremental-from` 时先检查同范围基准的档案、媒体表和依赖表。脚本哈希、媒体清单或位置索引变化时保守地全量解析，缺少依赖表的旧批次也会重新解析。校验不通过则停止。即使复用了解析结果，仍需扫描当前快照、更新来源行号与采集信息、重新渲染并校验。快照名或行号变化会改变输出字节。因此 `audit/comparison.json` 里的变更文件数和重新解析的角色数可能不同。心相升维目前按完整核对稿重算。
 
@@ -105,10 +118,10 @@
 | 核对对象 | 结果 |
 | --- | --- |
 | 相对 `build-002` 的完整档案 | 140 份 Markdown、140 份 JSON 和 2 份媒体表均逐字节相同。角色名单、参考范围、排除项、输入哈希及统计相同。目录和核对报告包含新批次名与日期，新增 `audit/comparison.json`。 |
-| 仅选择 3029 | `reviews/core-reference-3029/` 正式档案 0 份，参考档案 1 份。斯奈德的 Markdown、JSON 和参考媒体表与基线一致。 |
-| 心相核对 | `reviews/core-psychube-ascension/review.json` 与 `reviews/psychube-ascension/review.json` 解析后相同，仍为 128 件心相、384 个升维阶段。 |
+| 仅选择 3029 | 正式档案 0 份，参考档案 1 份。斯奈德的 Markdown、JSON 和参考媒体表与 `build-005/reference/` 一致。 |
+| 心相核对 | 迁移前后的升维核对结果与 `reviews/temporal-psychube/review.json` 解析后相同，覆盖 128 件心相、384 个升维阶段。 |
 
-两份 `reviews/` 试跑早于代码提交，追溯时使用各自清单中的脚本哈希。相同结果说明迁移保留了已有数据，旧批次的缺项仍在。正式档案里有 53 份含媒体待核对项，5 份有非媒体待核对项，两组可重叠。详见 `audit/verification.json`。
+正式档案里有 53 份含媒体待核对项，5 份有非媒体待核对项，两组可重叠。详见 `build-005/audit/verification.json`。
 
 #### 运行统一入口
 
@@ -136,7 +149,7 @@ $mediaRoots = @('--media-root', "dec=$raw/assets", '--media-root', 'oct=D:/1999W
 $har = 'D:/1999Wiki/temp/网页结构/心相-纯洁的棺床.har'
 python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --preview-har $har --output-dir "$batch/reviews/psychube-full-recheck"
 
-# 仅复现历史样本范围时使用
+# 复现 10 件心相与 6 份关联材料的样本
 python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --preview-har $har --include-materials --output-dir "$batch/reviews/psychube-samples-recheck" `
   --id 1201 --id 1309 --id 1401 --id 1451 --id 1503 --id 1548 --id 1557 --id 1571 --id 1572 --id 1580
 
@@ -146,8 +159,8 @@ python -B -X utf8 -m scripts.build_corpus --domain timeline --review --raw-root 
 # 只读两个已完成批次，先核对快照和输入哈希，再生成交叉核对稿
 python -B -X utf8 -m scripts.audit_corpus_relations --characters "$batch/build-005" --psychubes "$batch/reviews/temporal-psychube" --output-dir "$batch/reviews/cross-domain-recheck"
 
-# 可选的本地回归测试，使用本次完整数据和同版本构建的基准
-$env:CORPUS_REGRESSION_BASE = "$batch/build-005"
+# 本地回归测试使用上方由当前脚本生成的全量角色批次，避免脚本哈希变化触发全量重建
+$env:CORPUS_REGRESSION_BASE = "$batch/reviews/full-recheck"
 $env:CORPUS_REGRESSION_PSYCH = "$batch/reviews/temporal-psychube"
 $env:CORPUS_REGRESSION_RAW = $raw
 $env:CORPUS_REGRESSION_MEDIA = $media
@@ -193,55 +206,21 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 
 本批 288 处图片引用中，213 处可离线打开，共 38 个文件。24 处来自原有本地索引，6 处来自 HAR 原图，183 处来自 HAR 缩略图。其余 75 处保留资源名称和来源哈希，包括饕餮、贪欲的图标与立绘。补齐原图后可按同一套哈希绑定重新生成。
 
-已检查 83 个产物的哈希、全部文档链接及图片，核对了 600 条成长记录和 40 条增幅效果。实体登记、关系表及两份切片前正文与 `005` 逐字节一致。另在临时目录验证了 128 件心相和 6 份材料的生成与链接。尚未切片入库。
+已检查 83 个产物的哈希、全部文档链接及图片，核对了 600 条成长记录和 40 条增幅效果。10 份心相 JSON 与 `build-006` 中的对应档案逐字节一致。尚未切片入库。
 
 共用渲染后，81 项角色、心相、媒体和框架测试通过。临时重建的 139 份正式角色和 1 份参考角色与 `build-005` 的 282 个可比文件逐字节一致。以新脚本构建的临时批次作基线，增量与全量对照测试通过。
 
-#### 按 JSON 栏目展开 · psychube-samples-005
+#### 样本字段和复查方法
 
-`1f7c649` 生成心相 v3、材料 v2。单件 Markdown 依次呈现 `sections[].entries` 和子条目，强化表逐行读取 `record_path`。每档增幅下直接展开「状态说明」及其下一级定义，原始字段在文末折叠。材料反查标题统一为「关联心相」，范围限于本次选取的心相。构建提示、预览缺口和修订清单不写入档案正文。
-
-367 项测试通过。复核 16 份档案、600 行成长数据、25 处直接状态说明和 24 个图片链接。关系明细、原始记录和媒体哈希与 `004` 一致。切片前正文从 JSON 选取，不读取 Markdown 折叠内容。尚未切片入库。
-
-#### 完整字段与关联材料 · psychube-samples-004
-
-数据盘 `D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/psychube-samples-004/README.md` 由 `2dbaf18` 生成。每件心相和每种材料各有一份 Markdown 和一份 JSON。点击升维表中的材料名、利齿子儿列名或增幅材料名可打开材料档案，从材料档案可以回到本批引用它的心相。
-
-| 需要查的内容 | 读取位置和含义 |
+| 内容 | 核对位置 |
 | --- | --- |
-| 完整字段 | `entities/psychubes/` 中的 `psychube.raw` 保留整条原始记录，包括 `equip_skill`、`equip_strengthen`、`equip_break_attr`、零值和空值。`amplification.effects[].record_ref` 指向对应增幅原始行。生效描述仍按模块显示的 `baseDesc` 读取。 |
-| 栏目和机制 | [栏目生成](../../src/corpus/psychube_sections.py)沿用角色的 `sections[].entries`、`kind`、`data`、`source_refs` 和 `media`。增幅下挂直接引用的状态。`amplification.related_statuses` 只向下查一层，以 `referenced_by` 标明出处。例子是【洞知点】最多存储 15 点，进入【弱点洞穿】时最多携带 10 点。逐级数值通过 `record_path` 回到 `growth.levels`。 |
-| 升维和增幅 | `ascensions[].materials[].entity_id` 和 `amplification.materials[].entity_id` 指向 `manifest.json` 中的 `materials`。`item:1/180001` 等三种偏振及 `item:2/3` 利齿子儿按物品编号登记。`psych:1000` 饕餮、`psych:1001` 贪欲保留源编号，分类为增幅材料。`used_by` 栏目仅回查本批的 60 条升维消耗和 10 条增幅适用关系。强化消耗另查逐级记录，增幅适用关系不推算每档消耗。 |
-| 材料来源 | `entities/materials/` 的 `material.raw` 保存原始物品或增幅材料记录。普通物品按 `模块:Item/Infobox` 的规则将简单来源编号关联至 `Data:Jump.json`。当前 4 件物品有获取途径，概率及关卡型来源留待单独核对。 |
-| 媒体 | [共用绑定](../../src/corpus/dossier_media.py)为心相和材料分别写出 `media/bindings.jsonl` 和 `media/material-bindings.jsonl`。同一材料在不同档案有独立的 `ref_id`，用 `material_entity_id` 查实体，用 `media_id` 查图片。共 234 + 14 处引用，按哈希合并后 83 张。24 张心相图可离线打开，另外 59 张仅有来源哈希，包括材料、属性图标和星标等。 |
-| 切片前正文 | [渲染器](../../src/corpus/psychube_markdown.py)分别输出 `audit/body-preview.md` 与 `audit/material-body-preview.md`。材料正文包括用途、描述和已核实的获取途径。反向列表、图片、来源修订、原始字段及核对信息留在档案中。不要同时索引多种视图。 |
+| 原始数据 | `psychube.raw` 保留完整记录、零值和空值。`amplification.effects[].record_ref` 指向对应的增幅原始行。 |
+| 栏目和状态 | [栏目生成](../../src/corpus/psychube_sections.py)用 `section_titles` 保存双语标题及来源。按各档 `baseDesc` 展开状态说明，`amplification.related_statuses` 再查一层。例如【洞知点】最多存储 15 点，进入【弱点洞穿】时最多携带 10 点。 |
+| 关联材料 | 样本中 `ascensions[].materials[].entity_id` 和 `amplification.materials[].entity_id` 对应清单中的材料。材料的 `used_by` 仅反查样本内的 60 条升维消耗与 10 条增幅适用关系。 |
+| 材料来源 | `material.raw` 保留物品或增幅材料的原始记录。普通物品按 `模块:Item/Infobox` 将简单来源编号关联至 `Data:Jump.json`。概率及关卡型来源待核对。 |
+| 图片 | [媒体绑定](../../src/corpus/dossier_media.py)用 `ref_id` 区分用途，按 `media_id` 查图。移动批次时，保留 `documents/` 与[预览导出脚本](../../src/corpus/media_preview.py)生成的 `media/previews/` 之间的相对位置。 |
+| 切片前正文 | [正文渲染](../../src/corpus/psychube_markdown.py)从 JSON 生成 `audit/body-preview.md` 和 `audit/material-body-preview.md`。预览供核对。切片时从 JSON 选取语义字段，排除图片路径、反向列表、修订和诊断信息。 |
 
-365 项测试通过。复核 69 个产物、16 份原始记录、70 条双向材料引用和全部 Markdown 链接。与 `003` 相比，心相切片前正文、实体登记、关系明细及原有 60 条媒体引用保持一致。`reviews/character-psychube-regression-002` 的 139 份正式角色、1 份参考角色及媒体绑定共 282 个可比较文件，与 `build-005` 逐字节一致。
-
-另在临时目录试跑 128 件心相，得到 7,680 条逐级成长记录和 585 条增幅效果，未发现缺失的来源引用。本批仅留存 10 件样本和关联材料，尚未发布全量心相档案或写入检索库。
-
-#### 双语栏目和切片前正文 · psychube-samples-003
-
-本批由 `8afa7dd` 生成，363 项相关测试通过。复核了 55 个文件、25 个状态跳转、36 个额外属性区间和 24 个离线图片链接。比对 `002` 的 10 份实体 JSON，仅新增栏目标题及其来源、各项状态说明对应的增幅等级。原文、数值、关系表和媒体绑定均保持一致。
-
-- 从 `模块:Equip/Infobox` 的同一修订读取「详情 / Detail」「增幅 / Amplify」「印象 / Impression」「印刻 / Engrave」和「升维素材 / Materials」。`section_titles` 保存英文和来源行。只对模块明确标注限定的心相显示「是否限定　是」，不由此推定获取期限。
-- `amplification.statuses[].levels` 按各档 `baseDesc` 中的实际引用填写。Markdown 在首次引用下方显示定义，后续档位通过文内链接回查。以《纯洁的棺床》为例，五档增幅都引用【弱点洞穿】。携带和消耗洞知点是阶段规则，退出该阶段时清空加成是心相效果，切片时两者要能区分。
-- Markdown 按基础属性、额外属性、强化消耗和升维素材分别展示。`render_body(doc)` 将关键等级和属性区间转成带心相名的文字，按增幅等级附上相关定义。查询其他等级时从 `growth.levels` 按精确等级读取。媒体统计留在批次目录和核对记录，链接、来源修订及缺页提示不进入正文。
-- `audit/body-preview.md` 是 10 件心相的正文预览，供检查上下文。后续仅从实体字段选取入库内容，同一状态可按引用展开，避免重复索引定义。不要将预览、完整档案和审计文件一并入库。本批未执行切片或索引写入。
-
-#### 离线图片 · psychube-samples-002
-
-本批由 `707f74d` 生成，361 项相关测试通过。重新核对了清单中的 54 个文件和全部 Markdown 链接。当下之喜、艺术原子能、科学编舞法、纯洁的棺床各有 6 个可用图片链接，24 张 PNG 均通过解码检查与哈希核验。其余 6 件的 36 处图片引用只有来源哈希，保留名称并标记「暂无本地预览」。与 `001` 相比，10 份实体 JSON、档案正文、关系表和媒体绑定表内容一致。
-
-从 `reviews/psychube-samples-002/README.md` 点击「查看 6 张」，在档案的「图片」栏点击立绘、图标或画廊图片的名称。整批移动时请同时保留 `documents/` 和 `media/previews/` 的相对位置。只复制单个 Markdown 文件会丢失附件。
-
-- [预览导出](../../src/corpus/media_preview.py)复用[位置解析](../../src/corpus/media_index.py)，只从指定的 `--media-root` 读取已绑定的本地 PNG。核对大小、SHA-1、SHA-256 与 PNG 文件头后，用内容 SHA-256 命名，批次内相同图片只保留一份。原始文件移动后，已经生成的预览仍可离线打开。
-- 位置索引记录建表时的状态。缺少根目录、资源缺失或校验未通过时，不生成对应的图片链接。补齐文件后刷新位置索引再构建新批次。`manifest.json` 的 `documents[].previews` 记录图片引用编号和批次相对路径，`counts.preview_links` 统计实际链接数。
-- [Markdown 渲染](../../src/corpus/psychube_markdown.py)将可读正文和附件分开。后续切片可以调用 `render_body(doc)` 或直接选取 JSON 的语义字段，避免把图片路径和来源修订送入检索文本。问答附件仍按独立的媒体绑定解析。本次未更改线上服务。
-
-#### 首批心相样本 · psychube-samples-001
-
-数据盘 `D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/psychube-samples-001/` 中的 `README.md` 提供每件心相的两种视图。`documents/psychubes/` 存可读档案，`entities/psychubes/` 存带来源的结构化档案。由同一份实体数据渲染 Markdown，写入后重新读取 JSON 渲染并逐份对比。`relations/`、`media/` 和 `audit/` 分别记录关系与时间、媒体绑定和校验结果。这批样本还未切片或入库。
 
 | 建议对照阅读 | 重点核对 |
 | --- | --- |
@@ -257,9 +236,7 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 1. [成长解析](../../src/corpus/parsers/psychube_growth.py)核对 `模块:Equip/Infobox` 的公式和区间。以 `Data:Equip effectiveness.json` 的 `ssr` 与 `Data:Equip strengthen cost.json` 的 `attributeRate` 逐级交叉验证。基础属性用千分率计算后向下取整，额外百分比按图鉴的等级区间另列。强化货币逐级计算 `exp × scoreCost ÷ 1000` 并向下取整后累加。升维另计，印刻提供的经验单列。
 2. [增幅和关联](../../src/corpus/parsers/psychube_detail.py)保存各级原文、可读文本和相邻差异。`refine_material` 只表示材料适用性，依据为 `useSpRefine` 或材料自身的通用说明。`mentions_psychube` 表示效果提及，具体条件仍见各级原文。`recommends` 只取已上线角色的 `equipRec`，保留独立的 `characterId` 字段。
 3. 10 件心相均有收录版本，普通页实装日期均为空。6 件可从对应版本页的「新增心相表格」按全名取得获取途径，另 4 件暂缺。兑换时间、版本日期和实装日期分别处理，获取途径保留历史开放条件。
-4. 每件心相有立绘、图标和 4 个画廊图片位置。60 处均匹配到来源哈希，24 处已核对本地文件的大小、SHA-1 和 SHA-256，36 处标记为 `source_only`。正文不写站外地址或本地绝对路径。
-
-**本次复查**　生成代码 `053bd5f`，357 项相关测试通过。复核了清单列出的 30 个文件、600 条逐级成长记录、40 条增幅效果和 30 个升维阶段。7 条推荐与 `build-005` 对应记录一致。共用代码变更后，在 `reviews/character-psychube-regression-001/` 重新生成 139 份正式角色和 1 份参考档案，`audit/comparison.json` 显示 282 个档案和媒体文件均与 `build-005` 一致。
+4. 每件心相有立绘、图标和 4 个画廊图片位置。正文不写站外地址或本地绝对路径。磁盘位置、来源哈希和预览文件分别核对。
 
 ### 阶段 3 · 材料与物品
 
@@ -397,7 +374,7 @@ corpus-v2/<快照名>/build-005/
 
 ### 心相升维核对
 
-本轮核对稿在数据盘 `corpus-v2/res1999_2026120223/reviews/psychube-ascension/`。`README.md` 供人工阅读，`review.json` 保存分类、规则和来源。独立于角色构建 `build-002`，未接入问答索引。
+核对稿在数据盘 `corpus-v2/res1999_2026120223/reviews/temporal-psychube/`。`README.md` 供人工阅读，`review.json` 保存分类、规则和来源。尚未接入问答索引。
 
 1. 从 `Data:Psych/map.json` 枚举编号。按 `模块:Equip/List` 修订 `220170` 中的 `id < 10000` 确定列表范围，范围外单列。范围内按 `isExpEquip` 和 `isSpRefine` 区分经验材料、增幅材料和心相。保留原始标记和数据页引用。
 2. `模块:Equip/Infobox` 修订 `288040` 对两个标记均为 0 的记录展示升维素材。读取 `material_map[rare]`，保留原始 `rare`，不转换成显示星数再查表。模块内第 159 至 212 行定义等级、材料和货币数量，第 227 行给出货币编码。行号仅供本次核对，解析器按字段和表达式定位，不执行 Lua。
