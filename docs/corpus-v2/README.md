@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-25 · 阶段 2 在 `codex/corpus-psychube` 进行。当前入口为数据盘 `reviews/psychube-samples-006/README.md`，含 10 件心相和 6 份关联材料档案。切片前正文分别见 `audit/body-preview.md`、`audit/material-body-preview.md`。128 件心相已试跑。
+更新于 2026-12-25 · 阶段 2 在 `codex/corpus-psychube` 进行。数据盘 `build-006/README.md` 收录 128 件心相和材料引用统计，切片前正文见同批 `audit/body-preview.md`。角色基线仍为 `build-005`。独立材料档案等页面核对后再生成。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -11,10 +11,10 @@
 | 已迁入 | 角色档案导出、19 位角色的三组复核样本、机制审计、两批技能替换切片实验 | [档案与建模备忘](../../temp/character_document_test/res1999_2026120223/README.md) · [角色审计](../../temp/character_document_test/res1999_2026120223/audit/character-mechanism-audit.md) |
 | 已生成 | `res1999_2026120223/build-005` 共 139 份正式角色档案和 1 份未实装参考档案。与 `build-004` 相比，282 个档案和媒体文件的内容一致。 | 查看批次下的 `README.md`、`audit/time.md` 和 `audit/comparison.json` |
 | 已核对 | 心相索引中有 128 件心相、5 件经验材料、2 件增幅材料、3 条列表范围外记录。128 件心相均可关联升维配置。 | [心相升维解析](../../src/corpus/parsers/psychube.py) · [共用物品解析](../../src/corpus/parsers/material.py) |
-| 已接入 | 使用统一入口生成角色档案，按编号选择、比对基线或复查心相升维。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
+| 已接入 | 统一入口支持全量或按编号生成角色、心相档案，支持角色基线比对和心相升维核对。 | [统一入口](../../scripts/build_corpus.py) · [快照读取](../../src/corpus/core/snapshot.py) · [批次清单](../../src/corpus/core/manifest.py) |
 | 已核查 | 92 件推荐心相和 1 种共用货币在两个领域的身份与来源一致。数据盘 `reviews/cross-domain-005/README.md` 可按心相或物品反查。 | [登记和依赖](../../src/corpus/core/registry.py) · [交叉核对](../../scripts/audit_corpus_relations.py) |
 | 已接入 | 33 个版本。角色与心相分开保存实装日期和版本收录。活动、卡池与剧情见 `reviews/timeline-005/README.md`。 | [日期和版本](../../src/corpus/core/temporal.py) · [版本来源](../../src/corpus/parsers/versions.py) · [时间核对](../../src/corpus/timeline_review.py) |
-| 样本已生成 | 10 件心相和 6 份关联材料档案，含 600 条逐级成长记录、40 条增幅效果。128 件心相已试跑。下次优先核对增幅材料的实际消耗、早期获取途径和未确认字段。 | [心相构建](../../src/corpus/psychube_dossier.py) · [关联材料](../../src/corpus/material_dossier.py) · [样本范围](#阶段-2--心相档案) |
+| 已生成 | `res1999_2026120223/build-006` 共 128 件心相，含 7,680 条逐级成长记录、585 条增幅效果。 | [心相构建](../../src/corpus/psychube_dossier.py) · [关联材料](../../src/corpus/material_dossier.py) · [全量核对](#阶段-2--心相档案) |
 
 第一轮先核实三件事。角色档案里引用的心相、消耗的材料能否找到独立记录？同名或不同形态能否分开？从答案中的数值能否回到对应版本的来源字段？这些结果决定下一步的存储结构。
 
@@ -26,8 +26,8 @@
 | --- | --- | --- | --- |
 | 0 角色基线 | [已合并 #15](https://github.com/DDomelette/1999Wiki/pull/15) | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
 | 1 统一处理框架 | 已通过角色回归及心相样本验证 | `codex/corpus-core` | 统一入口复现角色基线，兼容旧命令 |
-| 2 心相档案 | 已生成 10 件样本 | `codex/corpus-psychube` | 复查展示、规则和缺项，再核对全量覆盖 |
-| 3 材料与物品 | 已验证心相所用的 6 份材料档案 | `codex/corpus-material` | 扩展至其他来源，正反向查消耗时数量与条件一致 |
+| 2 心相档案 | 已生成 128 件心相 | `codex/corpus-psychube` | 核对增幅消耗、早期获取途径及跨领域去重 |
+| 3 材料与物品 | 等待核对材料页面 | `codex/corpus-material` | 先核对单件材料的字段、图片和用途，再扩展至其他来源 |
 | 4 其他领域 | 已抽查时间字段 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
 | 5 切片与关联 | 已有两批替换实验 | `codex/corpus-chunking` | 预览、检索输入及证据对应一致 |
 | 6 本体 | 积累候选规则 | `codex/ontology` | 复杂技能和多版本事实可表达 |
@@ -112,7 +112,7 @@
 
 #### 运行统一入口
 
-从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。心相样本用 `--domain psychube` 和一个或多个 `--id` 生成。心相和时间线核对稿通过 `--review` 单独生成。
+从工作树根目录运行。输出目录须为空，并与原始快照分开。以下命令使用不同的目录，重复运行时请更换输出路径。`--all` 当前只包含角色完整档案。`--domain psychube` 默认生成全部心相，可用一个或多个 `--id` 限定范围。仅在显式添加 `--include-materials` 时另建材料档案及双向链接。心相和时间线核对稿通过 `--review` 单独生成。
 
 ```powershell
 $raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
@@ -134,7 +134,10 @@ python -B -X utf8 -m scripts.build_corpus --domain psychube --review --raw-root 
 # 重建带离线图片的心相档案，目录名与位置索引中的 root 对应
 $mediaRoots = @('--media-root', "dec=$raw/assets", '--media-root', 'oct=D:/1999Wiki/data/huiji/incremental-20261020/assets')
 $har = 'D:/1999Wiki/temp/网页结构/心相-纯洁的棺床.har'
-python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --preview-har $har --output-dir "$batch/reviews/psychube-samples-recheck" `
+python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --preview-har $har --output-dir "$batch/reviews/psychube-full-recheck"
+
+# 仅复现历史样本范围时使用
+python -B -X utf8 -m scripts.build_corpus --domain psychube --raw-root $raw --media-index $media @mediaRoots --preview-har $har --include-materials --output-dir "$batch/reviews/psychube-samples-recheck" `
   --id 1201 --id 1309 --id 1401 --id 1451 --id 1503 --id 1548 --id 1557 --id 1571 --id 1572 --id 1580
 
 # 活动、卡池和剧情纪年核对稿
@@ -160,7 +163,25 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 - [x] 生成并核验 10 件样本。涵盖印象、属性成长、强化与升维、增幅原文和材料、状态说明、版本、获取途径、图片与角色推荐。
 - [x] 保留完整原始记录，共用角色档案的条目和图片绑定结构。核对 6 份独立材料档案的正反向引用。
 - [ ] 复查未确认的增幅字段与各级实际消耗，调查早期心相获取途径。如有独立实装日期来源，核实后再补充。
-- [ ] 扩展到本快照的 128 件心相。核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。接入全量构建之前，先确认跨领域合并时不会重复统计同一条推荐或消耗。
+- [x] 生成本快照全部 128 件心相，核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。
+- [ ] 接入跨领域构建前，确认合并时不会重复统计同一条推荐或消耗。
+
+#### 全量心相 · build-006
+
+`c424549` 生成 `entities/psychubes/` 和 `documents/psychubes/` 各 128 份。编号与名称和快照索引一致。3 星 6 件、4 星 5 件、5 星 43 件、6 星 74 件。117 件有 5 档增幅，11 件没有增幅效果记录。56 件可从版本页定位获取途径。129 条角色推荐与 `build-005` 完全一致。
+
+按心相编号去重的材料统计见批次目录和 `manifest.json` 的 `material_usage`。768 条升维消耗、160 条增幅材料适用关系与逐件 JSON 一致。适用关系不表示实际消耗数量。
+
+| 用途 | 名称 | 引用心相数 |
+| --- | --- | ---: |
+| 20、40、50 级升维，依次对应 | 微频偏振、低频偏振、高频偏振 | 各 128 |
+| 强化及升维货币 | 利齿子儿 | 128 |
+| 增幅 | 饕餮 | 117 |
+| 增幅 | 贪欲 | 43 |
+
+心相索引另列 5 件经验材料，分别为掠影、启寤Ⅰ、启寤Ⅱ、启寤Ⅲ、启寤Ⅳ。该分类来自 `reviews/temporal-psychube/review.json`，与逐件消耗分开统计。
+
+10 份既有样本的心相 JSON 与全量对应文件逐字节一致。批次清单中 353 个文件通过大小和哈希复核，86 张离线图片均可解码，2,419 处图片链接可打开。另有 1,209 处引用保留原始资源标识，暂缺本地预览。
 
 #### 与角色档案共用条目结构 · psychube-samples-006
 
@@ -339,7 +360,7 @@ corpus-v2/<快照名>/build-005/
 
 ## 共用入口与领域边界 · 2026-12-24
 
-一个构建入口选择快照、批次和处理领域。角色档案、心相档案和心相核对稿共用 `src.corpus.core.snapshot.Snapshot` 和 `resolve_material`。角色生成器保留兼容适配，负责角色专用的 Wiki 页面选择。心相样本每次重新解析，增量和批次对比参数当前只支持角色。
+一个构建入口选择快照、批次和处理领域。角色档案、心相档案和心相核对稿共用 `src.corpus.core.snapshot.Snapshot` 和 `resolve_material`。角色生成器保留兼容适配，负责角色专用的 Wiki 页面选择。心相每次重新解析，增量和批次对比参数当前只支持角色。
 
 | 共用能力 | 由各领域决定 |
 | --- | --- |
