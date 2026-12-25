@@ -31,7 +31,8 @@ def test_independent_entities_share_index_but_not_evidence(tmp_path):
 
 
 @pytest.mark.parametrize("flags", [
-    ["--all", "--id", "3028"], ["--all", "--review"], ["--domain", "psychube"],
+    ["--all", "--id", "3028"], ["--all", "--review"], ["--domain", "psychube", "--compare-to", "previous"],
+    ["--all", "--include-materials"], ["--domain", "psychube", "--review", "--include-materials"],
     ["--domain", "character", "--review"], ["--domain", "unknown"],
     ["--domain", "psychube", "--review", "--id", "1"],
 ])

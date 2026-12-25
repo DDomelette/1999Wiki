@@ -43,7 +43,7 @@ for level=break_level[i]+1,break_level[i+1] do end
 """
 
 
-def snapshot(folder, *, wrong_rate=False, rich=False):
+def snapshot(folder, *, wrong_rate=False, rich=False, full=False):
     folder.mkdir()
     hero = dict(id=11, name="甲", name_en="A", rare=4, isExpEquip=0, isSpRefine=0, tag="2", desc="印象",
                 icon="11", strengthType=11, skillType=11, skillName="", characterId="8", upperLimit=1,
@@ -102,6 +102,12 @@ def snapshot(folder, *, wrong_rate=False, rich=False):
         wiki["模块:Util/KeyMap"] += "\n'icon_att_' .. key\n'buff-' .. icon"
         wiki["模块:Item/Infobox"] = "mw.text.split(sources, '|')\njump[tonumber(source_split[1])]"
         wiki["模块:Item/Link"] = "local prefix_map = {}"
+    if full:
+        pages["Data:Psych/12.json"] = dict(hero, id=12, name="乙", icon="12",
+                                          equip_break_attr=[dict(row, id=12) for row in hero["equip_break_attr"]])
+        wiki["乙"] = wiki["甲"]
+        pages["Data:Psych/map.json"]["list"].append(14)
+        pages["Data:Psych/14.json"] = dict(id=14, name="经验物品", rare=4, isExpEquip=1, isSpRefine=0)
     for name, entries in [("data_pages.jsonl", pages), ("wikitext.jsonl", wiki)]:
         with (folder / name).open("w", encoding="utf8") as stream:
             for title, value in entries.items():
@@ -306,9 +312,31 @@ def test_complete_raw_records_and_typed_sections(tmp_path):
     assert [s["title"] for s in doc["sections"]] == re.findall(r"^## (.+)$", md, re.M)
 
 
+def test_full_psychubes_keep_references_without_material_dossiers(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.corpus.psychube_dossier.material_dossiers", lambda *a: pytest.fail("material build"))
+    main(snapshot(tmp_path / "test", rich=True, full=True))
+    out = tmp_path / "out"
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["scope"] == "psychube" and manifest["selected_ids"] == [11, 12]
+    assert manifest["counts"]["materials"] == 0 and not manifest["materials"]
+    assert "material_media" not in manifest
+    excluded = ("documents/materials", "entities/materials", "audit/material-body-preview.md",
+                "media/material-bindings.jsonl")
+    assert not any((out / name).exists() for name in excluded)
+    assert {m["name"]: m["used_by"] for m in manifest["material_usage"]} == {"粉末": 2, "利齿子儿": 2, "增幅物品": 2}
+    index = (out / "README.md").read_text(encoding="utf8")
+    assert index.startswith("# 心相档案\n") and "材料引用统计" in index and "材料正文预览" not in index
+    for row in manifest["documents"]:
+        doc = json.loads((out / row["entity"]).read_text(encoding="utf8"))
+        md = (out / row["markdown"]).read_text(encoding="utf8")
+        assert md == render_dossier(doc) and "../materials/" not in md
+        assert "粉末 ×2" in md and "增幅物品" in md and doc["amplification"]["materials"][0]["entity_id"] == "psych:13"
+
+
 def test_material_entities_and_media_round_trip(tmp_path):
     args, _ = _with_local_images(tmp_path, rich=True)
-    main(args)
+    main(args + ["--include-materials"])
+    assert "../materials/" in (tmp_path / "out/documents/psychubes/11-甲.md").read_text(encoding="utf8")
     out = tmp_path / "out"
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
     materials = {m["entity_id"]: m for m in manifest["materials"]}

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from functools import partial
 from html import escape
 
 from .core.source import resolve_path
@@ -179,16 +180,16 @@ def _image_labels(node, previews):
     return " · ".join(links)
 
 
-def _entry_content(node):
+def _entry_content(node, *, link_materials):
     label, text = node["title"], node["text"]
     data = node.get("data", {})
     kind = node.get("kind")
     if kind == "material_usage":
         identifier = data["subject"].split(":")[1]
         label = f"[{label}](../psychubes/{identifier}-{label}.md)"
-    elif kind in ("refine_material", "item", "amplification_material"):
+    elif link_materials and kind in ("refine_material", "item", "amplification_material"):
         label = _material_label(data["material_entity_id"], label)
-    elif kind == "ascension":
+    elif link_materials and kind == "ascension":
         for item in data["materials"]:
             text = text.replace(item["name"], _material_label(item["entity_id"], item["name"]), 1)
     return label, text.replace("\n", "  \n")
@@ -204,13 +205,14 @@ def _level_table(doc, nodes):
     return _table(header, values)
 
 
-def render_dossier(doc, *, previews=None):
+def render_dossier(doc, *, previews=None, link_materials=False):
     """The section tree defines the visible order and parentage for both kinds of dossier."""
     domain = "psychube" if "psychube" in doc else "material"
     identity = doc[domain]
     title = " / ".join(filter(None, (identity["name"], identity.get("name_en"))))
     lines = [f"# {title}", ""]
     previews = previews or {}
+    format_entry = partial(_entry_content, link_materials=link_materials)
 
     def media_labels(node):
         if images := _image_labels(node, previews):
@@ -229,7 +231,7 @@ def render_dossier(doc, *, previews=None):
         for node in section["entries"]:
             if node.get("kind") == "gallery" and not _image_labels(node, previews):
                 continue
-            lines.extend(entry_lines(node, format_entry=_entry_content, media_labels=media_labels))
+            lines.extend(entry_lines(node, format_entry=format_entry, media_labels=media_labels))
         lines.append("")
     if links := _image_labels(doc.get("art", {}), previews):
         lines.extend(["## 图片", "", links, ""])
@@ -243,7 +245,7 @@ render_material = render_dossier
 
 def render_index(manifest):
     counts = manifest["counts"]
-    lines = ["# 心相档案样本", "",
+    lines = ["# 心相档案" if manifest["scope"] == "psychube" else "# 心相档案样本", "",
              f"快照 `{manifest['source_snapshot']}`，共 {counts['documents']} 件心相，"
              f"{counts['effects']} 条增幅效果，{counts['levels']} 条逐级成长记录。", "",
              "[切片前正文预览](audit/body-preview.md) · [时间核对](audit/time.md) · "
@@ -275,6 +277,13 @@ def render_index(manifest):
                       "| 材料档案 | 引用心相数 | 结构化档案 |", "| --- | ---: | --- |"])
         for item in manifest["materials"]:
             lines.append(f"| [{item['name']}]({item['markdown']}) | {item['used_by']} | [JSON]({item['entity']}) |")
+    elif manifest.get("material_usage"):
+        lines.extend(["", "## 材料引用统计", "",
+                      "| 名称 | 编号 | 关系 | 引用心相数（去重） |", "| --- | --- | --- | ---: |"])
+        labels = {"consumes": "升维消耗", "refine_material": "可用于增幅"}
+        for item in manifest["material_usage"]:
+            relation = labels[item["predicate"]]
+            lines.append(f"| {item['name']} | `{item['entity_id']}` | {relation} | {item['used_by']} |")
     media = Counter(manifest["media"]["by_status"]) + Counter(manifest.get("material_media", {}).get("by_status", {}))
     lines.extend(["", "## 核对说明", "",
                   "状态说明随每档增幅展开，切片前正文预览保留各档直接引用的状态。", "",

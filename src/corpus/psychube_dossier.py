@@ -1,10 +1,11 @@
-"""Build selected psychube dossiers and their audit tables from a single fixed snapshot."""
+"""Build all or selected psychube dossiers and their audit tables from a single fixed snapshot."""
 from __future__ import annotations
 
 import json
 import re
 from collections import Counter
 from copy import deepcopy
+from functools import partial
 
 from .core.manifest import digest, provenance, publish_manifest, require_empty, write_json
 from .core.registry import DATA, WIKI
@@ -38,6 +39,8 @@ SCRIPTS = ("src/corpus/psychube_dossier.py", "src/corpus/psychube_markdown.py", 
 
 def select_records(review, identifiers):
     records = {r["id"]: r for r in review["records"] if r["kind"] == "psychube"}
+    if identifiers is None:
+        identifiers = records.keys()
     missing = sorted(set(identifiers) - records.keys())
     if missing or not identifiers:
         raise ValueError(f"请选择心相列表中的心相编号，材料及范围外编号不适用 {missing}")
@@ -80,7 +83,7 @@ def _verify_evidence(snapshot, registry, doc):
             registry.depend(owner, source["file"], title, source)
 
 
-def _save(out, doc, src, registry, media_roots, capture):
+def _save(out, doc, src, registry, media_roots, capture, *, link_materials=False):
     _verify_evidence(src, registry, doc)
     bind_document(doc, src.media_catalog)
     images = list(document_images(doc))
@@ -95,7 +98,7 @@ def _save(out, doc, src, registry, media_roots, capture):
     else:
         identity = doc["psychube"]
         stem = f"{identity['id']}-{identity['name']}"
-        domain, render = "psychubes", render_dossier
+        domain, render = "psychubes", partial(render_dossier, link_materials=link_materials)
     if re.search(r'[\\/:*?"<>|]', stem):
         raise ValueError(f"档案名包含路径保留字符 {stem}")
     entity = f"entities/{domain}/{stem}.json"
@@ -131,8 +134,18 @@ def _save(out, doc, src, registry, media_roots, capture):
                                 if pair["wording_changed"]]}
 
 
-def build_samples(root, out, build_name, build_date, *, selected_ids, media_locations=None, media_roots=None,
-                  preview_har=None):
+def _material_usage(registry):
+    owners = {}
+    for link in registry.links:
+        if link["predicate"] in ("consumes", "refine_material"):
+            key = (link["object"], link["predicate"])
+            owners.setdefault(key, set()).add(link["subject"])
+    return [{"entity_id": key, "name": registry.entities[key]["name"], "predicate": predicate,
+             "used_by": len(subjects)} for (key, predicate), subjects in owners.items()]
+
+
+def build_dossiers(root, out, build_name, build_date, *, selected_ids=None, media_locations=None, media_roots=None,
+                   preview_har=None, include_materials=False):
     require_empty(out)
     if any(out.resolve().is_relative_to(path.resolve()) for path in (media_roots or {}).values()):
         raise ValueError("请将加工结果保存在媒体根目录之外")
@@ -156,7 +169,7 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
         raise ValueError("心相名称重复，需要核对版本收录和增幅引用")
     materials = [src.record(r["source_ref"]["source"]) for r in full["records"]
                  if r["kind"] == "amplification_material"]
-    recommended = recommendations(src, selected_ids)
+    recommended = recommendations(src, [r["id"] for r in selected])
     docs = []
     for record, time in zip(selected, times, strict=True):
         title = record["source_ref"]["source"]
@@ -176,8 +189,12 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
             "amplification": amp, "recommended_by": roles, "sources": {},
         }
         doc["sections"] = sections(src, doc, registry)
-        docs.append(_save(out, doc, src, registry, media_roots, capture))
-    material_docs = [_save(out, doc, src, registry, media_roots, capture) for doc in material_dossiers(src, registry)]
+        docs.append(_save(out, doc, src, registry, media_roots, capture, link_materials=include_materials))
+    usage = _material_usage(registry)
+    material_docs = []
+    if include_materials:
+        for doc in material_dossiers(src, registry):
+            material_docs.append(_save(out, doc, src, registry, media_roots, capture))
     counts = {"documents": len(docs), "materials": len(material_docs),
               "stars": dict(Counter(str(d["stars"]) for d in docs)),
               "preview_links": sum(len(d["previews"]) for d in docs + material_docs),
@@ -189,24 +206,31 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
         inputs["media_locations"] = digest(media_locations)
     if capture:
         inputs["preview_har"] = capture.digest
+    selection = ("all" if selected_ids is None else "selected") + " psychubes from Equip/List"
+    if include_materials:
+        selection += " and referenced materials"
     manifest = {
-        "scope": "psychube-samples", "schema": "corpus-v2-psychube-build/v3",
+        "scope": "psychube" if selected_ids is None else "psychube-samples",
+        "schema": "corpus-v2-psychube-build/v4",
         "source_snapshot": root.name, "selected_ids": [d["id"] for d in docs],
         "build": build_name, "date": build_date, "inputs": inputs, "counts": counts, "documents": docs,
-        "materials": material_docs, "media_roots": sorted(media_roots or {}),
-        "generator": provenance(SCRIPTS, "selected psychubes from Equip/List and their referenced materials"),
+        "materials": material_docs, "material_usage": usage, "media_roots": sorted(media_roots or {}),
+        "generator": provenance(SCRIPTS, selection),
         "media": export_bindings(out, docs, src.media_catalog, scope="psychube"),
-        "material_media": export_bindings(out, material_docs, src.media_catalog, scope="material"),
         "registry": export_registry(registry, out), "times": export_times(src, out, times),
     }
+    if material_docs:
+        manifest["material_media"] = export_bindings(out, material_docs, src.media_catalog, scope="material")
     write_json(out / "audit/verification.json", {"documents": docs, "materials": material_docs,
                                                  "source_issues": src.issues})
     for preview, rows, render in (("body-preview.md", docs, render_body),
                                   ("material-body-preview.md", material_docs, render_material_body)):
+        if not rows:
+            continue
         with (out / "audit" / preview).open("w", encoding="utf8", newline="\n") as stream:
             for entry in rows:
                 document = json.loads((out / entry["entity"]).read_text(encoding="utf8"))
                 stream.write(render(document) + "\n")
     (out / "README.md").write_text(render_index(manifest), encoding="utf8", newline="\n")
     publish_manifest(out, manifest)
-    print("心相样本", counts, manifest["media"]["by_status"])
+    print("心相档案", counts, manifest["media"]["by_status"])
