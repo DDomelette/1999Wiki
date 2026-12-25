@@ -27,7 +27,7 @@
 | 0 角色基线 | [已合并 #15](https://github.com/DDomelette/1999Wiki/pull/15) | `codex/character-dossier-p0-p1` | 全量审计、复核样本、来源和媒体可回查 |
 | 1 统一处理框架 | 已通过角色回归及心相样本验证 | `codex/corpus-core` | 统一入口复现角色基线，兼容旧命令 |
 | 2 心相档案 | 已生成 128 件心相 | `codex/corpus-psychube` | 核对增幅消耗、早期获取途径及跨领域去重 |
-| 3 材料与物品 | 等待核对材料页面 | `codex/corpus-material` | 先核对单件材料的字段、图片和用途，再扩展至其他来源 |
+| 3 材料与物品 | 已核对 6 页正文与物品列表 | `codex/corpus-material` | 补齐页面样本，区分物品、经验和增幅材料，再定档案结构 |
 | 4 其他领域 | 已抽查时间字段 | `codex/corpus-mechanics`、`codex/corpus-domains` | 明确覆盖范围，区分缺采和缺解析 |
 | 5 切片与关联 | 已有两批替换实验 | `codex/corpus-chunking` | 预览、检索输入及证据对应一致 |
 | 6 本体 | 积累候选规则 | `codex/ontology` | 复杂技能和多版本事实可表达 |
@@ -267,6 +267,23 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 - [ ] 调查货币、角色养成、心相强化与升维、增幅、合成、活动、消耗品和特殊道具。保留多用途与跨类型同号的情况。
 - [ ] 按实际来源记录名称、说明、稀有度、图片、配方、关卡掉落、商店兑换及其他获取途径。按角色或心相的具体阶段记录消耗。
 - [ ] 用反查材料用途、指定养成阶段和累计花费核验全量档案，避免重复累计和混算不同养成方式。
+
+#### 材料页面核对 · 001
+
+数据盘 `temp/网页结构/材料页面核对-001/` 存放结构核对记录、228 项采集清单和经过筛选的图片 HAR。范围包括物品列表六类材料 220 项、利齿子儿、心相表里的 5 件经验材料和 2 件增幅材料。225 项有快照模板，221 项有核验通过的主图。爱丝琳、诺格青枝、波泽蒂的造像缺少对应快照页。当前不生成独立档案。
+
+- 普通物品已核对分别善恶之果、长青剑、幼龙骨标本、祝圣秘银。来源里的匣子悬浮层有独立的内含清单。直接子栏目与嵌套说明必须分开。极频偏振在心相材料分类内，当前升维记录未引用。
+- 心相模板已核对贪欲、掠影。经验材料有印刻经验，增幅材料无此栏目。掠影的实体编号为 999，立绘和画廊取图片字段 1006。
+- [离线核对](../../scripts/audit_huiji_material_har.py) 需要 beautifulsoup4。读取根目录及 `补抓/` 中的 HAR，以响应 URL、状态及正文判定覆盖。导出的图片包不含请求头或 Cookie。原始 HAR 留在数据盘。
+- [按清单补抓](../../scripts/capture_huiji_material_har.cjs) 使用前端已有的 Playwright 和 Chromium，默认每次最多 20 页。匿名请求遇到 HTTP 403 时停止。手动运行可添加 `--interactive`，由操作人在独立浏览器中处理站点验证。保存成功后按页跳过。补抓后更换核对目录重跑离线命令。
+
+```powershell
+$harDir = 'D:/1999Wiki/temp/网页结构'
+$raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
+$check = "$harDir/材料页面核对-002"
+python -B -X utf8 -m scripts.audit_huiji_material_har --har-dir $harDir --raw-root $raw --output-dir $check
+node scripts/capture_huiji_material_har.cjs "$check/capture-plan.json" --list
+```
 
 ### 阶段 4 · 其他领域
 
