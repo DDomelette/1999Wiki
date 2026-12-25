@@ -53,7 +53,8 @@ def _slots(document):
 
     if "psychube" in document:
         page = f"psych:{document['psychube']['id']}"
-        yield from walk("art", [document["art"]], f"{page}/art")
+        if "art" in document:  # Through v3. New dossiers bind artwork within sections.
+            yield from walk("art", [document["art"]], f"{page}/art")
     elif "material" in document:
         page = document["material"]["entity_id"]
     else:
@@ -110,7 +111,7 @@ def iter_bindings(document, catalog):
         }
         keys = ("item_type", "item_id", "psych_id", "building_id", "record_id", "style_id")
         if scope in ("psychube", "material"):
-            keys += ("attribute_id", "material_entity_id")
+            keys += ("attribute_id", "material_entity_id", "level", "quantity")
         for key in keys:
             if (value := item.get(key, data.get(key))) is not None:
                 row[key] = value

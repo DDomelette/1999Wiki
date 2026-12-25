@@ -12,6 +12,7 @@ from urllib.parse import unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from src.corpus.dossier_markdown import entry_lines
 from src.corpus.dossier_media import asset, bind_document, item_images, material_images, with_media
 from src.corpus.parsers.effects import STATUS_TEMPLATE as STATUS_TEMPLATE
 from src.corpus.parsers.effects import BUFF_TYPES, STATUSES, entry, fields, plain, status_notes
@@ -1859,30 +1860,10 @@ def render_markdown(document):
     if char.get("is_online") is False:
         lines.extend(["> **未实装参考档案** · 当前快照标记为未实装。版本收录和技能配置不代表正式服可用。", ""])
 
-    def write_entry(item, indent=0):
-        margin = " " * indent
-        lines.append(f"{margin}- **{item['title']}**")
-        paragraph_labels = item.get("data", {}).get("paragraph_labels", ())
-        for index, text_line in enumerate(item["text"].splitlines()):
-            if item.get("kind") == "voice" or "step_id" in item.get("data", {}):
-                text_line = text_line.replace("<", "&lt;").replace(">", "&gt;")
-            text_line = re.sub(r"(?<=[\w%】）)])\*(?=[+-]?\d)", r"\\*", text_line)
-            if index < len(paragraph_labels):
-                text_line = f"**{paragraph_labels[index]}** {text_line}"
-            lines.append(f"{margin}  {text_line}" if text_line else "")
-        for child in item.get("entries", []):
-            write_entry(child, indent + 2)
-        for key, title in (("images", "图片"), ("audio", "音频")):
-            links = item.get("media", {}).get(key, [])
-            labels = dict.fromkeys(link["label"] for link in links if link.get("source_ref"))
-            if labels:
-                label_text = " · ".join(labels)
-                lines.extend([f"{margin}  - **{title}**", f"{margin}    {label_text}"])
-
     for section in document["sections"]:
         lines.extend([f"## {section['title']}", ""])
         for item in section["entries"]:
-            write_entry(item)
+            lines.extend(entry_lines(item))
         lines.append("")
     if document["unresolved"]:
         lines.extend(["## 待核对", ""])

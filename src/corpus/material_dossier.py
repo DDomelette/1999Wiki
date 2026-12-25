@@ -14,19 +14,14 @@ ITEM_INFOBOX = "模块:Item/Infobox"
 JUMP = "Data:Jump.json"
 
 
-def referenced_materials(doc):
+def bind_material_ids(doc):
     """Give every use a stable target. Stages have already been copied from the shared rule."""
-    unique = set()
     for stage in doc["ascensions"]:
         for item in stage["materials"]:
             key = entity_id("item", item["type"], item["item_id"])
             item["entity_id"] = key
-            unique.add(key)
             if "currency_ref" in item:
                 doc["growth"]["currency_entity_id"] = key
-    for item in doc["amplification"]["materials"]:
-        unique.add(item["entity_id"])
-    return sorted(unique)
 
 
 def material_entry(src, record):
@@ -103,7 +98,7 @@ def material_dossiers(src, registry):
             "schema": "corpus-v2-material/v2", "source_snapshot": src.root.name,
             "material": {"entity_id": key, "kind": record["kind"], "name": record["name"],
                          "name_en": data.get("name_en"), "raw": data, "source_ref": src.ref(title, "$")},
-            "sections": [{"key": "profile", "title": "基本信息", "entries": profile},
+            "sections": [{"key": "profile", "title": "基础资料", "entries": profile},
                          {"key": "used_by", "title": "关联心相", "entries": usages[key]}],
             "sources": {},
         }

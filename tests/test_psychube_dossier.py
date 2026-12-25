@@ -8,6 +8,7 @@ import pytest
 
 from scripts.build_corpus import main
 from src.corpus.core.source import resolve_path
+from src.corpus.har_previews import HarPreviews
 from src.corpus.media_index import index_media, write_rows
 from src.corpus.parsers.psychube_detail import amplification, section_titles
 from src.corpus.parsers.psychube_growth import growth_rules
@@ -143,13 +144,15 @@ def test_sample_build_and_round_trip(tmp_path):
     assert "](#" not in md
     for index in (1, 2):
         block = visible.split(f"- **增幅 {index}**")[1].split("\n- ")[0]
-        assert "\n  - **状态说明**\n    - **火**\n      特殊 · 状态解释" in block
+        assert "\n  - **增幅效果**" in block
+        assert "\n    - **状态说明**\n      - **火**\n        特殊 · 状态解释" in block
     assert amp["statuses"][0]["levels"] == [1, 2]
-    assert "**是否限定**\n  是" in md and "图鉴标记" not in md
-    for heading in ("详情 / Detail", "增幅 / Amplify", "印象 / Impression", "印刻 / Engrave", "升维素材 / Materials"):
+    assert "**心相身份**\n  5 星 · 限定 · 编号 11" in md and "图鉴标记" not in md
+    for heading in ("基础资料", "属性 / Detail", "增幅 / Amplify", "印象 / Impression", "印刻 / Engrave", "升维素材 / Materials"):
         assert "## " + heading in md
-    assert "  - **2～3 级**\n    hp +1.1%" in md
-    assert "| 2 | 29 | 5 | 4 | 7 | 3 | 1 | 3 | 1 |" in md
+    assert "    - **2～3 级**\n      hp +1.1%" in md
+    assert "- **2 级**\n  attack 29 · hp 5 · defense 4 · mdefense 7" in md
+    assert "强化经验 3 · 强化利齿子儿 1" in md and "| 等级 |" not in md
     assert "暂无本地预览" not in md and "原页未填" not in md and "来源与修订" not in md
     assert "累计强化利齿子儿" in md and "表中基础属性" not in md
     body = render_body(doc)
@@ -187,7 +190,7 @@ def test_markdown_follows_entry_order_and_does_not_add_empty_sections(tmp_path):
     doc["sections"] = [sections["impression"], sections["profile"]]
     sections["impression"]["entries"][0]["text"] = "第一行\n第二行"
     md = render_dossier(doc)
-    assert md.index("## 印象") < md.index("## 基本信息")
+    assert md.index("## 印象") < md.index("## 基础资料")
     assert "第一行  \n  第二行" in md
     assert "## 增幅" not in md and "## 强化" not in md and "## 图片" not in md
     assert "当前数据未配置" not in md and "待核对" not in md
@@ -265,31 +268,42 @@ def test_complete_raw_records_and_typed_sections(tmp_path):
     original = next(r for r in map(json.loads, pages) if r["title"] == "Data:Psych/11.json")
     assert doc["psychube"]["raw"] == json.loads(original["content"])
     groups = {s["key"]: s["entries"] for s in doc["sections"]}
+    assert "art" not in doc and doc["schema"] == "corpus-v2-psychube/v4"
+    assert [i["role"] for i in groups["profile"][0]["media"]["images"]] == [
+        "psychube_cover", "item_icon", "rarity_star", "limited_badge"]
+    assert [i["position"] for i in groups["profile"][1]["media"]["images"]] == [1, 2, 3, 4]
     for effect in groups["amplification"]:
-        status_group, = effect["entries"]
+        description, = effect["entries"]
+        assert description["kind"] == "amplification_effect"
+        assert description["text"] == doc["amplification"]["effects"][effect["data"]["level"] - 1]["text"]
+        status_group, = description["entries"]
         assert status_group["title"] == "状态说明"
         note, = status_group["entries"]
         assert note["title"] == "火"
         nested, = note["entries"]
         assert nested["title"] == "点数" and nested["referenced_by"][0]["status_id"] == 1
         assert "entries" not in nested
-    assert groups["stats"][0]["text"] == "攻击说明"
+    assert groups["stats"][-1]["entries"][0]["text"] == "攻击说明"
+    assert groups["stats"][-2]["data"]["display"]["atk"] == 100
     for node in groups["strengthen"]:
         assert resolve_path(doc, node["data"]["record_path"])["level"] == node["data"]["level"]
     assert doc["growth"]["currency_entity_id"] == "item:2/3"
     assert doc["ascensions"][0]["materials"][0]["entity_id"] == "item:1/40"
     assert doc["amplification"]["materials"][0]["entity_id"] == "psych:13"
-    assert len(groups["materials"]) == 3
+    assert "materials" not in groups
+    assert groups["refine-materials"][0]["data"]["material_entity_id"] == "psych:13"
+    assert [n["quantity"] for n in groups["ascensions"][0]["data"]["materials"]] == [2, 12]
+    assert groups["ascensions"][0]["text"] == "粉末 ×2、利齿子儿 ×12"
+    assert len(groups["ascensions"][0]["media"]["images"]) == 4
     body = render_body(doc)
     assert all(word not in body for word in ("点数上限", "待验证", "skillHide", "攻击说明", "](",
                                                "media/", "psych:", "来源与修订", "item:"))
     md = render_dossier(doc)
     assert md.count("点数上限") == 2 and md.count("**状态说明**") == 2
-    assert "  - **状态说明**\n    - **火**" in md and "      - **点数**" in md
+    assert "    - **状态说明**\n      - **火**" in md and "        - **点数**" in md
     assert "`condition` <code>\"\"</code>" in md and "`skillHide` <code>null</code>" in md
     assert "`skill2` <code>0</code>" in md and "`skillLv` <code>1</code>" in md
-    assert [s["title"] for s in doc["sections"]] == [
-        h.split(" / ")[0] for h in re.findall(r"^## (.+)$", md, re.M)]
+    assert [s["title"] for s in doc["sections"]] == re.findall(r"^## (.+)$", md, re.M)
 
 
 def test_material_entities_and_media_round_trip(tmp_path):
@@ -322,6 +336,8 @@ def test_material_entities_and_media_round_trip(tmp_path):
         return [json.loads(line) for line in (out / manifest[field]["file"]).read_text(encoding="utf8").splitlines()]
 
     bindings = rows("media")
+    assert {(r["section"], r.get("level"), r.get("quantity")) for r in bindings if r.get("material_entity_id")} == {
+        ("ascensions", 1, 2), ("ascensions", 1, 12), ("refine-materials", None, None)}
     assert {r["attribute_id"] for r in bindings if r["media_role"] == "attribute_icon"} == {0, 1}
     assert next(r for r in bindings if r["media_role"] == "rarity_star")["media_status"] == "source_only"
     assert {"buff-a.png", "currencyItem-203.png", "Equipment_suit-13.png", "V1a6 secretstore actbg.png"} <= {
@@ -357,7 +373,8 @@ def test_offline_links_follow_verified_bytes_and_stay_out_of_retrieval(tmp_path)
     assert "## 图片" not in render_body(doc) and "media/previews" not in render_body(doc)
     assert "media/previews" not in json.dumps(doc)
     assert str(tmp_path) not in text and "https://" not in text
-    links = re.findall(r"\[(.*?)\]\((.*?)\)", text.split("## 图片\n")[1])
+    assert "## 图片" not in text
+    links = re.findall(r"\[(.*?)\]\((.*?)\)", text.split("## 增幅")[0])
     assert [name for name, _ in links] == ["心相立绘", "心相图标"]
     assert manifest["counts"]["preview_links"] == len(links)
     assert len(set(row["previews"].values())) == 1
@@ -369,6 +386,73 @@ def test_offline_links_follow_verified_bytes_and_stay_out_of_retrieval(tmp_path)
         assert manifest["artifacts"][target.relative_to(moved).as_posix()]["sha256"] == target.stem
     with pytest.raises(ValueError, match="路径不合法"):
         render_dossier(doc, previews=dict.fromkeys(row["previews"], "https://example.org/cover.png"))
+
+
+def _captured(url, data):
+    return {"request": {"url": url, "headers": [{"name": "Cookie", "value": "private-dummy"}]},
+            "response": {"status": 200, "content": {"mimeType": "image/png", "encoding": "base64",
+                                                    "text": base64.b64encode(data).decode()}}}
+
+
+def test_capture_previews_are_scoped_and_do_not_change_source_identity(tmp_path):
+    args, original = _with_local_images(tmp_path, rich=True)
+    content = original.read_bytes()
+    root = "https://huiji-public.huijistatic.com/test/uploads/a/ab/"
+    thumb = "https://huiji-thumb.huijistatic.com/test/uploads/thumb/a/ab/"
+    folder = tmp_path / "snapshot"
+    rows = list(map(json.loads, (folder / "resources_manifest.jsonl").read_text(encoding="utf8").splitlines()))
+    star = next(r for r in rows if r["name"] == "Img_star.png")
+    star["url"] = root + star["name"]
+    gallery = dict(rows[0], title="文件:尺寸1", name="Handbook_equip1-111.png")
+    gallery["url"] = root + gallery["name"]
+    write_rows(folder / "resources_manifest.jsonl", [*rows, gallery])
+    # No local index. Only these two responses may supply offline views.
+    har = tmp_path / "private.har"
+    entries = [_captured(thumb + "Img_star.png/30px-Img_star.png", content),
+               _captured(gallery["url"], content), _captured(root + "other.png", content)]
+    har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf8")
+    main(args[:-4] + ["--preview-har", str(har)])
+    out = tmp_path / "out"
+    manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
+    assert manifest["inputs"]["preview_har"]["sha256"] == hashlib.sha256(har.read_bytes()).hexdigest()
+    row, = manifest["documents"]
+    assert row["capture_previews"] == {"thumbnail": 1, "original": 1}
+    doc = json.loads((out / row["entity"]).read_text(encoding="utf8"))
+    groups = {s["key"]: s["entries"] for s in doc["sections"]}
+    image = groups["profile"][0]["media"]["images"][2]
+    assert image["media_status"] == "source_only" and image["resource_id"] is None
+    assert image["media_id"] == "media:sha1:" + "b" * 40
+    assert image["preview"]["sha256"] == hashlib.sha256(content).hexdigest()
+    assert image["preview"]["kind"] == "thumbnail"
+    md = (out / row["markdown"]).read_text(encoding="utf8")
+    assert md == render_dossier(doc, previews=row["previews"])
+    assert md.index("[稀有度星标]") < md.index("**心相画廊**") < md.index("[尺寸 1]") < md.index("## 属性")
+    assert "media/previews" not in render_body(doc)
+    assert len(row["previews"]) == 2 and len(set(row["previews"].values())) == 1
+    for f in out.rglob("*"):
+        if f.is_file() and f.suffix in (".md", ".json", ".jsonl"):
+            text = f.read_text(encoding="utf8")
+            assert all(v not in text for v in ("private-dummy", "private.har", "huijistatic.com"))
+    image["preview"]["source_media_id"] = "media:sha1:" + "c" * 40
+    with pytest.raises(ValueError, match="路径不合法"):
+        render_dossier(doc, previews=row["previews"])
+
+
+def test_capture_rejects_wrong_origin_ambiguous_or_invalid_content(tmp_path):
+    _, original = _with_local_images(tmp_path)
+    data = original.read_bytes()
+    url = "https://huiji-public.huijistatic.com/test/uploads/a/ab/Icon.png"
+    thumb = "https://huiji-thumb.huijistatic.com/test/uploads/thumb/a/ab/Icon.png/40px-Icon.png"
+    source = {"url": url, "sha1": "c" * 40, "mime": "image/png", "size": len(data)}
+    har = tmp_path / "capture.har"
+    entries = [_captured(url, data), _captured(thumb.replace("test/", "other/"), data),
+               _captured(thumb.replace("huiji-thumb", "other"), data),
+               _captured(thumb.replace("40px-Icon", "40px-Else"), data), _captured(thumb, b"<html>")]
+    har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf8")
+    assert HarPreviews(har).match(source) is None
+    entries.extend([_captured(thumb, data), _captured(thumb, data[:30] + b"other" + data[30:])])
+    har.write_text(json.dumps({"log": {"entries": entries}}), encoding="utf8")
+    assert HarPreviews(har).match(source) is None
 
 
 @pytest.mark.parametrize("problem", ["unmapped", "missing", "changed"])

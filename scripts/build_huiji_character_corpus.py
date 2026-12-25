@@ -25,7 +25,7 @@ from src.huiji_rag.source import resolve_raw_snapshot
 
 SCRIPTS = ("scripts/build_huiji_character_document.py", "scripts/audit_huiji_character_documents.py",
            "scripts/build_huiji_character_corpus.py",
-           "src/corpus/dossier_media.py", "src/corpus/parsers/effects.py",
+           "src/corpus/dossier_media.py", "src/corpus/dossier_markdown.py", "src/corpus/parsers/effects.py",
            "src/corpus/character_reuse.py", "scripts/index_huiji_media.py",
            "src/huiji_rag/normalizer.py")
 INPUTS = ("data_pages.jsonl", "wikitext.jsonl", MANIFEST, "integrity_report.json", "incremental_report.json")

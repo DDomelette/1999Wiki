@@ -11,12 +11,13 @@ from .core.registry import DATA, WIKI
 from .core.snapshot import MANIFEST, Snapshot
 from .core.source import references, resolve_path
 from .dossier_media import bind_document, document_images, export_bindings
+from .har_previews import HarPreviews
 from .material_dossier import ITEM_INFOBOX, ITEM_LINK, material_dossiers
 from .media_preview import export_image_previews
 from .parsers.effects import plain
 from .parsers.psychube import INFOBOX, WIKI_PAGES, review_ascension
 from .parsers.psychube_detail import (
-    CHAR_MAP, acquisitions, amplification, artwork, profile, recommendations, register_links, section_titles,
+    CHAR_MAP, acquisitions, amplification, profile, recommendations, register_links, section_titles,
     version_titles,
 )
 from .parsers.psychube_growth import KEY_MAP, growth, growth_rules
@@ -30,9 +31,9 @@ from .times import export_times, psychube_times
 
 
 SCRIPTS = ("src/corpus/psychube_dossier.py", "src/corpus/psychube_markdown.py", "src/corpus/dossier_media.py",
-           "src/corpus/psychube_sections.py", "src/corpus/material_dossier.py",
+           "src/corpus/psychube_sections.py", "src/corpus/material_dossier.py", "src/corpus/dossier_markdown.py",
            "src/corpus/parsers/psychube_growth.py", "src/corpus/parsers/psychube_detail.py",
-           "src/corpus/parsers/effects.py", "src/corpus/media_preview.py")
+           "src/corpus/parsers/effects.py", "src/corpus/media_preview.py", "src/corpus/har_previews.py")
 
 
 def select_records(review, identifiers):
@@ -79,13 +80,14 @@ def _verify_evidence(snapshot, registry, doc):
             registry.depend(owner, source["file"], title, source)
 
 
-def _save(out, doc, src, registry, media_roots):
+def _save(out, doc, src, registry, media_roots, capture):
     _verify_evidence(src, registry, doc)
     bind_document(doc, src.media_catalog)
     images = list(document_images(doc))
     doc["unresolved"] = [{"filename": i["filename"], "ref_id": i["ref_id"], "media_status": i["media_status"]}
                          for i in images if i["media_status"] in ("unmatched", "conflict")]
-    previews = export_image_previews(out, images, src.media_catalog, media_roots)
+    previews = export_image_previews(out, images, src.media_catalog, media_roots,
+                                     capture=capture, sources=src.sources)
     if "material" in doc:
         identity = doc["material"]
         stem = material_stem(identity["entity_id"], identity["name"])
@@ -102,6 +104,8 @@ def _save(out, doc, src, registry, media_roots):
         folder.mkdir(parents=True, exist_ok=True)
     write_json(out / entity, doc)
     text = render(doc, previews=previews)
+    if text.count("](../../media/previews/") != len(previews):
+        raise ValueError(f"档案预览链接与图片引用数量不一致 {stem}")
     if re.search(r"huijiwiki|https?://|\{\{|<span\b|\[\[", text, re.I):
         raise ValueError(f"档案含未解析的模板或外链 {stem}")
     (out / markdown).write_text(text, encoding="utf8", newline="\n")
@@ -109,6 +113,7 @@ def _save(out, doc, src, registry, media_roots):
     if decoded != doc or render(decoded, previews=previews) != (out / markdown).read_text(encoding="utf8"):
         raise ValueError(f"{stem} 写入后复核失败")
     row = {"entity_id": identity["entity_id"], "name": identity["name"], "entity": entity, "markdown": markdown,
+           "capture_previews": dict(Counter(i["preview"]["kind"] for i in images if "preview" in i)),
            "previews": previews, "media": dict(Counter(i["media_status"] for i in images))}
     if domain == "materials":
         uses = next(group["entries"] for group in doc["sections"] if group["key"] == "used_by")
@@ -126,10 +131,12 @@ def _save(out, doc, src, registry, media_roots):
                                 if pair["wording_changed"]]}
 
 
-def build_samples(root, out, build_name, build_date, *, selected_ids, media_locations=None, media_roots=None):
+def build_samples(root, out, build_name, build_date, *, selected_ids, media_locations=None, media_roots=None,
+                  preview_har=None):
     require_empty(out)
     if any(out.resolve().is_relative_to(path.resolve()) for path in (media_roots or {}).values()):
         raise ValueError("请将加工结果保存在媒体根目录之外")
+    capture = HarPreviews(preview_har) if preview_har else None
     src = Snapshot(root, media_locations=media_locations)
     src.index(WIKI, WIKI_PAGES | {VERSION, KEY_MAP, CHARACTER_INFOBOX, ITEM_LINK, ITEM_INFOBOX})
     full = review_ascension(src)
@@ -161,16 +168,16 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
         register_links(registry, src, time["subject"], roles, amp)
         version = versions.get(time["version_membership"]["value"])
         doc = {
-            "schema": "corpus-v2-psychube/v3", "source_snapshot": root.name,
+            "schema": "corpus-v2-psychube/v4", "source_snapshot": root.name,
             "section_titles": headings,
             "psychube": profile(src, data, title), "time": time, "acquisitions": acquisitions(src, data, version),
             "impression": {"text": plain(data["desc"]), "raw": data["desc"], "source_ref": src.ref(title, "$.desc")},
             "growth": progression, "ascensions": stages, "totals": _totals(progression, stages),
-            "amplification": amp, "recommended_by": roles, "art": artwork(src, data, title), "sources": {},
+            "amplification": amp, "recommended_by": roles, "sources": {},
         }
         doc["sections"] = sections(src, doc, registry)
-        docs.append(_save(out, doc, src, registry, media_roots))
-    material_docs = [_save(out, doc, src, registry, media_roots) for doc in material_dossiers(src, registry)]
+        docs.append(_save(out, doc, src, registry, media_roots, capture))
+    material_docs = [_save(out, doc, src, registry, media_roots, capture) for doc in material_dossiers(src, registry)]
     counts = {"documents": len(docs), "materials": len(material_docs),
               "stars": dict(Counter(str(d["stars"]) for d in docs)),
               "preview_links": sum(len(d["previews"]) for d in docs + material_docs),
@@ -180,8 +187,10 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
     inputs = {name: digest(root / name) for name in (DATA, WIKI, MANIFEST) if (root / name).exists()}
     if media_locations:
         inputs["media_locations"] = digest(media_locations)
+    if capture:
+        inputs["preview_har"] = capture.digest
     manifest = {
-        "scope": "psychube-samples", "schema": "corpus-v2-psychube-build/v2",
+        "scope": "psychube-samples", "schema": "corpus-v2-psychube-build/v3",
         "source_snapshot": root.name, "selected_ids": [d["id"] for d in docs],
         "build": build_name, "date": build_date, "inputs": inputs, "counts": counts, "documents": docs,
         "materials": material_docs, "media_roots": sorted(media_roots or {}),

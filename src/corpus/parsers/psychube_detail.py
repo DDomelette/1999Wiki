@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from .effects import BUFF_TYPES, STATUSES, STATUS_TEMPLATE, fields, plain, status_notes
+from .effects import BUFF_TYPES, STATUSES, STATUS_TEMPLATE, entry, fields, plain, status_notes
 from .lua import tokens
 from .psychube import INFOBOX, LIST, PSYCH_MAP
 from .templates import templates
@@ -198,11 +198,10 @@ def register_links(registry, source, owner, recommended, amp):
                               **{k: v for k, v in other.items() if k.endswith("_ref")})
 
 
-def artwork(source, data, title):
+def gallery(source, data, title):
     icon = data["icon"]
-    specs = [("psychube_cover", "心相立绘", f"Equipment_suit-{icon}.png"),
-             ("item_icon", "心相图标", f"Equipment_icon-{icon}.png")]
-    specs.extend(("psychube_gallery", f"画廊尺寸 {i}", f"Handbook_equip{i}-{icon}{i}.png") for i in range(1, 5))
-    node = {"title": data["name"], "data": {"psych_id": data["id"]},
-            "source_refs": [source.ref(title, "$.icon"), source.ref(INFOBOX, "generateExtraImg")]}
-    return with_media(source, title, node, [asset(filename, role, label) for role, label, filename in specs])
+    specs = [asset(f"Handbook_equip{i}-{icon}{i}.png", "psychube_gallery", f"尺寸 {i}", position=i)
+             for i in range(1, 5)]
+    node = entry("心相画廊", kind="gallery", psych_id=data["id"],
+                 refs=[source.ref(title, "$.icon"), source.ref(INFOBOX, "generateExtraImg")])
+    return with_media(source, title, node, specs)

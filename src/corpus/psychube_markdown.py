@@ -7,6 +7,7 @@ from collections import Counter
 from html import escape
 
 from .core.source import resolve_path
+from .dossier_markdown import entry_lines
 
 
 def material_stem(key, name):
@@ -154,22 +155,31 @@ def _fold(label, fields):
     return [f"<details><summary><code>{escape(label)}</code></summary>", "", *_tree(fields), "", "</details>", ""]
 
 
-def _preview_links(node, previews):
+def _image_labels(node, previews):
     links = []
     for image in node.get("media", {}).get("images", []):
         path = previews.get(image["ref_id"])
         if not path:
+            if image["media_id"] and image["media_status"] != "conflict":
+                links.append(image["label"])
             continue
-        match = re.fullmatch(r"media/previews/([0-9a-f]{64})\.png", path)
-        if (not match or image["media_status"] != "local_verified"
-                or image["resource_id"] != f"resource:sha256:{match[1]}"):
+        match = re.fullmatch(r"media/previews/([0-9a-f]{64})\.(png|webp)", path)
+        if not match:
+            raise ValueError(f"图片预览路径不合法 {path}")
+        if capture := image.get("preview"):
+            valid = (image["media_status"] not in ("conflict", "unmatched")
+                     and capture["source_media_id"] == image["media_id"]
+                     and capture["sha256"] == match[1] and capture["mime"] == f"image/{match[2]}")
+        else:
+            valid = (image["media_status"] == "local_verified" and match[2] == "png"
+                     and image["resource_id"] == f"resource:sha256:{match[1]}")
+        if not valid:
             raise ValueError(f"图片预览路径不合法 {path}")
         links.append(f"[{image['label']}](../../{path})")
     return " · ".join(links)
 
 
-def _entry_lines(node, previews, depth=0):
-    margin = "  " * depth
+def _entry_content(node):
     label, text = node["title"], node["text"]
     data = node.get("data", {})
     kind = node.get("kind")
@@ -181,14 +191,7 @@ def _entry_lines(node, previews, depth=0):
     elif kind == "ascension":
         for item in data["materials"]:
             text = text.replace(item["name"], _material_label(item["entity_id"], item["name"]), 1)
-    lines = [f"{margin}- **{label}**"]
-    if text:
-        lines.append(margin + "  " + _text(text).replace("\n", "\n" + margin + "  "))
-    for child in node.get("entries", []):
-        lines.extend(_entry_lines(child, previews, depth + 1))
-    if links := _preview_links(node, previews):
-        lines.append(f"{margin}  - **图片**　{links}")
-    return lines
+    return label, text.replace("\n", "  \n")
 
 
 def _level_table(doc, nodes):
@@ -208,18 +211,27 @@ def render_dossier(doc, *, previews=None):
     title = " / ".join(filter(None, (identity["name"], identity.get("name_en"))))
     lines = [f"# {title}", ""]
     previews = previews or {}
+
+    def media_labels(node):
+        if images := _image_labels(node, previews):
+            yield ("图片链接" if "](" in images else "图片"), images
+
     for section in doc["sections"]:
-        heading = _heading(doc, section["title"])
-        if section["key"] == "amplification" and doc["amplification"]["name"]:
-            heading += " · " + doc["amplification"]["name"]
+        heading = "## " + section["title"]
+        if "art" in doc:  # Older samples stored only the row pointer in each level entry.
+            heading = _heading(doc, section["title"])
+            if section["key"] == "amplification" and doc["amplification"]["name"]:
+                heading += " · " + doc["amplification"]["name"]
+            if section["key"] == "strengthen":
+                lines.extend([heading, "", *_level_table(doc, section["entries"])])
+                continue
         lines.extend([heading, ""])
-        if section["key"] == "strengthen":
-            lines.extend(_level_table(doc, section["entries"]))
-            continue
         for node in section["entries"]:
-            lines.extend(_entry_lines(node, previews))
+            if node.get("kind") == "gallery" and not _image_labels(node, previews):
+                continue
+            lines.extend(entry_lines(node, format_entry=_entry_content, media_labels=media_labels))
         lines.append("")
-    if links := _preview_links(doc.get("art", {}), previews):
+    if links := _image_labels(doc.get("art", {}), previews):
         lines.extend(["## 图片", "", links, ""])
     if "raw" in identity:
         lines.extend(_fold(f"{domain}.raw", identity["raw"]))
@@ -242,7 +254,7 @@ def render_index(manifest):
     warnings = []
     for row in manifest["documents"]:
         name = row["name"]
-        preview = f"[查看 {len(row['previews'])} 张]({row['markdown']})" if row["previews"] else "待补"
+        preview = f"[查看 {len(set(row['previews'].values()))} 张]({row['markdown']})" if row["previews"] else "待补"
         lines.append(f"| [{name}]({row['markdown']}) | {row['stars']} 星 | {row['version'] or '—'} | "
                      f"{row['effects']} | {row['recommendations']} | {'有记录' if row['acquisitions'] else '未注明'} | "
                      f"{preview} | [JSON]({row['entity']}) |")
@@ -271,5 +283,11 @@ def render_index(manifest):
                   "Markdown 按 JSON 栏目展示，原始字段可在文末展开。移动批次时请保留 `media/previews/`。", "",
                   f"共 {sum(media.values())} 处图片引用，"
                   + _media_summary(media) + f"。本批生成 {counts['preview_links']} 个离线链接。", ""])
+    if "preview_har" in manifest["inputs"]:
+        captures = Counter()
+        for row in manifest["documents"] + manifest["materials"]:
+            captures.update(row["capture_previews"])
+        lines.extend([f"其中 {captures['original']} 处使用 HAR 中与快照一致的原图，"
+                      f"{captures['thumbnail']} 处使用 HAR 缩略图。原图绑定独立核对。", ""])
     lines.extend(f"- {note}" for note in warnings)
     return "\n".join(lines) + "\n"
