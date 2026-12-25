@@ -161,7 +161,7 @@ def build_samples(root, out, build_name, build_date, *, selected_ids, media_loca
         register_links(registry, src, time["subject"], roles, amp)
         version = versions.get(time["version_membership"]["value"])
         doc = {
-            "schema": "corpus-v2-psychube/v2", "source_snapshot": root.name,
+            "schema": "corpus-v2-psychube/v3", "source_snapshot": root.name,
             "section_titles": headings,
             "psychube": profile(src, data, title), "time": time, "acquisitions": acquisitions(src, data, version),
             "impression": {"text": plain(data["desc"]), "raw": data["desc"], "source_ref": src.ref(title, "$.desc")},

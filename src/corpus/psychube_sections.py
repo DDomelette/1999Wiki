@@ -5,7 +5,7 @@ from .dossier_media import asset, with_media
 from .material_dossier import material_entry, referenced_materials
 from .parsers.effects import entry
 from .parsers.psychube import INFOBOX
-from .parsers.psychube_growth import KEY_MAP
+from .parsers.psychube_growth import COST, KEY_MAP
 
 
 CHARACTER_INFOBOX = "模块:Character/Infobox"
@@ -27,10 +27,15 @@ def _profile(src, doc, title):
     node = entry(identity["name"], identity["name_en"], kind="identity", refs=refs,
                  psych_id=identity["id"], stars=identity["stars"], limited_label=identity["limited_label"])
     yield with_media(src, title, node, specs)
+    yield entry("稀有度", f"{identity['stars']} 星", kind="rarity", refs=[src.ref(title, "$.rare")])
+    if identity["limited_label"]:
+        yield entry("是否限定", "是", kind="limited", refs=[src.ref(title, "$.upperLimit"),
+                                                        src.ref(INFOBOX, "generateRareInfo")])
     for field, label in (("version_membership", "收录版本"), ("release_date", "实装日期")):
         info = doc["time"][field]
         if info["value"]:
-            yield entry(label, info["value"], kind=field, refs=[info["source_ref"]])
+            text = info["value"] + "版本" if field == "version_membership" else info["value"]
+            yield entry(label, text, kind=field, refs=[info["source_ref"]])
     for tag in identity["tags"]:
         yield entry("定位", tag["name"], kind="tag", refs=[src.ref(title, "$.tag"), tag["source_ref"]],
                     tag_id=tag["id"])
@@ -42,12 +47,25 @@ def _profile(src, doc, title):
 
 
 def _effects(amp):
+    related = {}
+    for child in amp["related_statuses"]:
+        for parent in child["referenced_by"]:
+            related.setdefault(parent["status_id"], []).append(child)
     for effect in amp["effects"]:
         level = effect["level"]
-        children = [note for note in amp["statuses"] if level in note["levels"]]
+        notes = []
+        for note in amp["statuses"]:
+            if level not in note["levels"]:
+                continue
+            nested = related.get(note["data"].get("status_id"))
+            notes.append({**note, "entries": nested} if nested else note)
+        children = [entry("状态说明", kind="status_notes", children=notes)] if notes else []
         yield entry(f"增幅 {level}", effect["text"], kind="amplification", children=children,
                     refs=[effect["record_ref"], effect["source_ref"], amp["display_ref"]],
                     level=level, skill_id=effect["skill_id"], terms=effect["terms"])
+
+
+def _refine_materials(amp):
     for item in amp["materials"]:
         refs = [item["source_ref"]]
         if "field_ref" in item:
@@ -82,6 +100,25 @@ def _attributes(src, growth, title):
         yield with_media(src, title, node, specs)
 
 
+def _totals(src, doc):
+    totals = doc["totals"]
+    refs = [i["cost_ref"] for s in doc["ascensions"] for i in s["materials"]]
+    costs = "、".join(f"{v['name']} ×{v['quantity']:,}" for v in totals["ascension"].values())
+    yield entry("升维合计", costs, kind="ascension_total", refs=refs, record_path="$.totals.ascension")
+    growth = doc["growth"]
+    rare = doc["psychube"]["raw"]["rare"]
+    costs = src.ref(COST, f'$["{rare}"]')
+    currency = src.ref(INFOBOX, f"wikitext@L{growth['module_lines']['currency']}")
+    coins = [i["cost_ref"] for s in doc["ascensions"] for i in s["materials"] if "currency_ref" in i]
+    for key, label in (("strengthen_exp", "强化经验"), ("strengthen_coins", "强化利齿子儿"),
+                       ("combined_coins", "强化与升维利齿子儿")):
+        evidence = [costs] if key == "strengthen_exp" else [costs, currency]
+        if key == "combined_coins":
+            evidence.extend(coins)
+        yield entry(label, f"{totals[key]:,}", kind=key, record_path=f"$.totals.{key}",
+                    refs=evidence, to_level=growth["levels"][-1]["level"])
+
+
 def sections(src, doc, registry):
     title = doc["psychube"]["source_refs"][0]["source"]
     impression, growth = doc["impression"], doc["growth"]
@@ -98,7 +135,7 @@ def sections(src, doc, registry):
         ("impression", "印象", [entry("印象", impression["text"], kind="impression",
                                    refs=[impression["source_ref"]])]),
         ("amplification", "增幅", list(_effects(doc["amplification"]))),
-        ("related-statuses", "状态说明中提及的机制", doc["amplification"]["related_statuses"]),
+        ("refine-materials", "增幅材料", list(_refine_materials(doc["amplification"]))),
         ("stats", "详情", list(_attributes(src, growth, title))),
         ("strengthen", "强化", [entry(
             f"{row['level']} 级", f"累计 {row['total_exp']:,} 经验、{row['total_coins']:,} 利齿子儿",
@@ -107,6 +144,7 @@ def sections(src, doc, registry):
             currency_entity_id=growth["currency_entity_id"],
         ) for index, row in enumerate(growth["levels"])]),
         ("ascensions", "升维素材", stages),
+        ("totals", "培养消耗合计", list(_totals(src, doc))),
         ("engrave", "印刻", [entry("提供经验", str(growth["feed_exp"]), kind="feed_exp",
                                  refs=[growth["feed_ref"], src.ref(title, "$.rare")], exp=growth["feed_exp"])]),
         ("materials", "相关材料", [material_entry(src, registry.entities[key]) for key in materials]),

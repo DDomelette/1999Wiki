@@ -136,14 +136,21 @@ def test_sample_build_and_round_trip(tmp_path):
     assert doc["totals"]["strengthen_exp"] == 6
     assert doc["totals"]["ascension"]["item:1/40"]["quantity"] == 2
     amp = doc["amplification"]
-    assert len(amp["unverified_baseDesc2"]) == 2 and "待验证" not in md
-    assert "【乙】和[【火】](#火)提升7%" in md and md.count("状态解释") == 1
-    assert md.index("### 增幅 1") < md.index("#### 火") < md.index("### 增幅 2")
+    visible, raw = md.split("<details>", 1)
+    assert len(amp["unverified_baseDesc2"]) == 2 and "待验证" not in visible
+    assert "待验证" in raw and "psychube.raw" in raw
+    assert "【乙】和【火】提升7%" in visible and visible.count("状态解释") == 2
+    assert "](#" not in md
+    for index in (1, 2):
+        block = visible.split(f"- **增幅 {index}**")[1].split("\n- ")[0]
+        assert "\n  - **状态说明**\n    - **火**\n      特殊 · 状态解释" in block
     assert amp["statuses"][0]["levels"] == [1, 2]
-    assert "**是否限定**　是" in md and "图鉴标记" not in md
+    assert "**是否限定**\n  是" in md and "图鉴标记" not in md
     for heading in ("详情 / Detail", "增幅 / Amplify", "印象 / Impression", "印刻 / Engrave", "升维素材 / Materials"):
         assert "## " + heading in md
-    assert "| 等级区间 | hp |" in md and "| 2～3 级 | +1.1% |" in md
+    assert "  - **2～3 级**\n    hp +1.1%" in md
+    assert "| 2 | 29 | 5 | 4 | 7 | 3 | 1 | 3 | 1 |" in md
+    assert "暂无本地预览" not in md and "原页未填" not in md and "来源与修订" not in md
     assert "累计强化利齿子儿" in md and "表中基础属性" not in md
     body = render_body(doc)
     assert (out / "audit/body-preview.md").read_text(encoding="utf8") == body + "\n"
@@ -173,6 +180,28 @@ def test_bad_growth_blocks_publication(tmp_path):
     assert not (tmp_path / "out/manifest.json").exists()
 
 
+def test_markdown_follows_entry_order_and_does_not_add_empty_sections(tmp_path):
+    main(snapshot(tmp_path / "test") + ["--id", "11"])
+    doc = json.loads((tmp_path / "out/entities/psychubes/11-甲.json").read_text(encoding="utf8"))
+    sections = {s["key"]: s for s in doc["sections"]}
+    doc["sections"] = [sections["impression"], sections["profile"]]
+    sections["impression"]["entries"][0]["text"] = "第一行\n第二行"
+    md = render_dossier(doc)
+    assert md.index("## 印象") < md.index("## 基本信息")
+    assert "第一行  \n  第二行" in md
+    assert "## 增幅" not in md and "## 强化" not in md and "## 图片" not in md
+    assert "当前数据未配置" not in md and "待核对" not in md
+    assert "第一行" not in render_body(doc)
+
+
+def test_empty_amplification_is_not_a_retrieval_fact(tmp_path):
+    main(snapshot(tmp_path / "test") + ["--id", "11"])
+    doc = json.loads((tmp_path / "out/entities/psychubes/11-甲.json").read_text(encoding="utf8"))
+    doc["amplification"]["effects"] = []
+    assert "## 增幅" not in render_body(doc)
+    assert "当前数据未配置" not in render_body(doc)
+
+
 def test_section_titles_follow_literal_module_text():
     titles = section_titles("-- html:wikitext('印象'):tag('small'):wikitext(' Invalid')\n" + LUA)
     assert titles["印象"]["source_ref"] == {"source": "模块:Equip/Infobox", "path": "wikitext@L3"}
@@ -196,7 +225,7 @@ def test_status_is_attached_only_to_levels_that_reference_it(tmp_path):
     doc = json.loads((out / "entities/psychubes/11-甲.json").read_text(encoding="utf8"))
     assert doc["amplification"]["statuses"][0]["levels"] == [2]
     md = render_dossier(doc)
-    assert md.index("#### 火") > md.index("### 增幅 2")
+    assert md.count("**火**") == 1 and md.index("**火**") > md.index("**增幅 2**")
     body = render_body(doc)
     assert body.count("状态解释") == 1 and body.index("状态解释") > body.index("### 甲 · 增幅 2")
 
@@ -236,9 +265,14 @@ def test_complete_raw_records_and_typed_sections(tmp_path):
     original = next(r for r in map(json.loads, pages) if r["title"] == "Data:Psych/11.json")
     assert doc["psychube"]["raw"] == json.loads(original["content"])
     groups = {s["key"]: s["entries"] for s in doc["sections"]}
-    assert groups["amplification"][0]["entries"][0]["title"] == "火"
-    assert [n["title"] for n in groups["related-statuses"]] == ["点数"]
-    assert groups["related-statuses"][0]["referenced_by"][0]["status_id"] == 1
+    for effect in groups["amplification"]:
+        status_group, = effect["entries"]
+        assert status_group["title"] == "状态说明"
+        note, = status_group["entries"]
+        assert note["title"] == "火"
+        nested, = note["entries"]
+        assert nested["title"] == "点数" and nested["referenced_by"][0]["status_id"] == 1
+        assert "entries" not in nested
     assert groups["stats"][0]["text"] == "攻击说明"
     for node in groups["strengthen"]:
         assert resolve_path(doc, node["data"]["record_path"])["level"] == node["data"]["level"]
@@ -249,7 +283,13 @@ def test_complete_raw_records_and_typed_sections(tmp_path):
     body = render_body(doc)
     assert all(word not in body for word in ("点数上限", "待验证", "skillHide", "攻击说明", "](",
                                                "media/", "psych:", "来源与修订", "item:"))
-    assert "点数上限" in render_dossier(doc)
+    md = render_dossier(doc)
+    assert md.count("点数上限") == 2 and md.count("**状态说明**") == 2
+    assert "  - **状态说明**\n    - **火**" in md and "      - **点数**" in md
+    assert "`condition` <code>\"\"</code>" in md and "`skillHide` <code>null</code>" in md
+    assert "`skill2` <code>0</code>" in md and "`skillLv` <code>1</code>" in md
+    assert [s["title"] for s in doc["sections"]] == [
+        h.split(" / ")[0] for h in re.findall(r"^## (.+)$", md, re.M)]
 
 
 def test_material_entities_and_media_round_trip(tmp_path):
@@ -268,10 +308,11 @@ def test_material_entities_and_media_round_trip(tmp_path):
         assert render_material(doc, previews=row["previews"]) == md
         assert "https://" not in md + json.dumps(doc)
         assert "(../psychubes/11-甲.md)" in md
+        assert "## 关联心相" in md and "本批" not in md and "暂无本地预览" not in md
         assert doc["material"]["entity_id"] == key
         assert doc["sections"][1]["entries"][0]["data"]["subject"] == "psych:11"
         if key == "item:1/40":
-            assert "合成、商店" in md and "1 级升维 ×2" in md
+            assert "合成" in md and "商店" in md and "1 级升维 ×2" in md
             assert doc["sources"]["Data:Jump.json"]["revision"] == 7
         if key == "psych:13":
             assert doc["material"]["raw"]["equip_skill"] == {"skill": 0}
@@ -344,7 +385,7 @@ def test_no_broken_links_when_index_is_stale_or_root_unavailable(tmp_path, probl
     manifest = json.loads((out / "manifest.json").read_text(encoding="utf8"))
     assert manifest["counts"]["preview_links"] == 0
     text = (out / manifest["documents"][0]["markdown"]).read_text(encoding="utf8")
-    assert "暂无本地预览" in text and "media/previews" not in text
+    assert "暂无本地预览" not in text and "media/previews" not in text and "## 图片" not in text
     assert not (out / "media/previews").exists()
 
 

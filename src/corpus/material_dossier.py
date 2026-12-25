@@ -94,16 +94,16 @@ def material_dossiers(src, registry):
         record = registry.entities[key]
         title = record["source"]
         data = src.record(title)
-        profile = [material_entry(src, record)]
+        profile = [{**material_entry(src, record), "title": "用途", "kind": "use_description"}]
         if data.get("desc"):
             profile.append(entry("描述", plain(data["desc"]), kind="description", refs=[src.ref(title, "$.desc")]))
         if record["kind"] == "item":
             profile.extend(_item_sources(src, title, data))
         yield {
-            "schema": "corpus-v2-material/v1", "source_snapshot": src.root.name,
+            "schema": "corpus-v2-material/v2", "source_snapshot": src.root.name,
             "material": {"entity_id": key, "kind": record["kind"], "name": record["name"],
                          "name_en": data.get("name_en"), "raw": data, "source_ref": src.ref(title, "$")},
             "sections": [{"key": "profile", "title": "基本信息", "entries": profile},
-                         {"key": "used_by", "title": "本批心相的升维与增幅", "entries": usages[key]}],
+                         {"key": "used_by", "title": "关联心相", "entries": usages[key]}],
             "sources": {},
         }
