@@ -1,6 +1,6 @@
 # Corpus v2 · 全量档案、检索与知识图谱
 
-更新于 2026-12-24 · 阶段 2 在 `codex/corpus-psychube` 进行。先读数据盘 `reviews/psychube-samples-004/README.md`，从 10 件心相和 6 份材料档案双向查阅。对照 `audit/body-preview.md` 和 `audit/material-body-preview.md` 检查切片前正文。128 件心相已试跑，逐件核对后再发布全量档案。
+更新于 2026-12-25 · 阶段 2 在 `codex/corpus-psychube` 进行。当前入口为数据盘 `reviews/psychube-samples-005/README.md`，含 10 件心相和 6 份关联材料档案。切片前正文分别见 `audit/body-preview.md`、`audit/material-body-preview.md`。128 件心相已试跑。
 
 这份 README 记录当前判断和下一个值得验证的问题。目录名、字段和阶段顺序都可以随样本调整。做完一项工作，补上可复查的结果。改变方向时，简记原因和受影响的数据，移走过时的待办。详细机制和历史数据留在各自的记录中。
 
@@ -161,9 +161,15 @@ python -B -X utf8 -m pytest -q tests/test_corpus_snapshot_rebuild.py
 - [ ] 复查未确认的增幅字段与各级实际消耗，调查早期心相获取途径。如有独立实装日期来源，核实后再补充。
 - [ ] 扩展到本快照的 128 件心相。核对遗漏和同名项，逐件复查角色推荐、升维与增幅引用。接入全量构建之前，先确认跨领域合并时不会重复统计同一条推荐或消耗。
 
+#### 按 JSON 栏目展开 · psychube-samples-005
+
+`1f7c649` 生成心相 v3、材料 v2。单件 Markdown 依次呈现 `sections[].entries` 和子条目，强化表逐行读取 `record_path`。每档增幅下直接展开「状态说明」及其下一级定义，原始字段在文末折叠。材料反查标题统一为「关联心相」，范围限于本次选取的心相。构建提示、预览缺口和修订清单不写入档案正文。
+
+367 项测试通过。复核 16 份档案、600 行成长数据、25 处直接状态说明和 24 个图片链接。关系明细、原始记录和媒体哈希与 `004` 一致。切片前正文从 JSON 选取，不读取 Markdown 折叠内容。尚未切片入库。
+
 #### 完整字段与关联材料 · psychube-samples-004
 
-数据盘 `D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/psychube-samples-004/README.md` 是当前样本入口。由 `2dbaf18` 生成。每件心相和每种材料各有一份 Markdown 和一份 JSON。点击升维表中的材料名、利齿子儿列名或增幅材料名可打开材料档案，从材料档案可以回到本批引用它的心相。
+数据盘 `D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223/reviews/psychube-samples-004/README.md` 由 `2dbaf18` 生成。每件心相和每种材料各有一份 Markdown 和一份 JSON。点击升维表中的材料名、利齿子儿列名或增幅材料名可打开材料档案，从材料档案可以回到本批引用它的心相。
 
 | 需要查的内容 | 读取位置和含义 |
 | --- | --- |
