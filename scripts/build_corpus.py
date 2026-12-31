@@ -50,6 +50,16 @@ def review_materials(root, out, args):
                  image_hars=args.material_har)
 
 
+def build_materials(root, out, args):
+    from src.corpus.material_samples import build_samples
+    from src.corpus.media_index import parse_roots
+
+    build_samples(root, out, args.build_name or out.name, args.date.isoformat(),
+                  inventory=args.inventory, identifiers=args.material_id, unreferenced=args.include_unreferenced,
+                  characters=args.characters, psychubes=args.psychubes, image_hars=args.material_har,
+                  media_locations=args.media_index, media_roots=parse_roots(args.media_root))
+
+
 # Only complete domains participate in --all. Reviews are always opt-in.
 BUILDERS = {"character": build_characters}
 REVIEWS = {"psychube": review_psychubes, "timeline": review_timeline, "material": review_materials}
@@ -67,20 +77,32 @@ def main(argv=None):
     parser.add_argument("--include-materials", action="store_true", help="额外生成心相引用的独立材料档案")
     parser.add_argument("--media-index", type=Path, help="媒体位置索引")
     parser.add_argument("--media-root", action="append", default=[], metavar="NAME=DIR",
-                        help="按位置索引的逻辑根目录生成心相 Markdown 离线图片，可重复")
+                        help="按位置索引的逻辑根目录生成离线图片，可重复")
     parser.add_argument("--preview-har", type=Path, help="用已保存的心相页 HAR 补充离线预览")
-    material = parser.add_argument_group("材料清单核对")
+    material = parser.add_argument_group("材料清单核对与独立样本")
+    material.add_argument("--inventory", type=Path, help="已核验的材料清单批次目录")
+    material.add_argument("--material-id", action="append", default=[], help="材料实体编号，如 item:1/180002 或 psych:999")
+    material.add_argument("--include-unreferenced", action="store_true", help="追加清单中没有消耗或增幅引用的全部候选")
     material.add_argument("--characters", type=Path, help="同一快照的完整角色批次")
     material.add_argument("--psychubes", type=Path, help="同一快照的完整心相批次")
     material.add_argument("--capture-plan", type=Path, help="已核对页面的 capture-plan.json")
-    material.add_argument("--material-har", type=Path, action="append", default=[], help="补核主图的本地 HAR，可重复")
+    material.add_argument("--material-har", type=Path, action="append", default=[], help="核验图片的本地 HAR，可重复")
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument("--compare-to", type=Path, help="全量生成后与相同范围的角色档案批次对比")
     baseline.add_argument("--incremental-from", type=Path, help="从同范围的已校验角色批次复用未变的解析结果并对比")
     parser.add_argument("--build-name")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
-    if args.domain == "material" and args.review:
+    if args.domain == "material" and not args.review:
+        if not args.inventory or not args.characters or not args.psychubes:
+            parser.error("材料样本需要 --inventory、--characters 和 --psychubes")
+        if not args.material_id and not args.include_unreferenced:
+            parser.error("请选择 --material-id 或 --include-unreferenced")
+        if args.ids or args.compare_to or args.incremental_from or args.capture_plan:
+            parser.error("材料样本按清单和材料实体编号构建")
+    elif args.inventory or args.material_id or args.include_unreferenced:
+        parser.error("材料样本参数仅用于 --domain material 且不带 --review")
+    elif args.domain == "material" and args.review:
         if not args.characters or not args.psychubes or not args.capture_plan:
             parser.error("材料核对需要 --characters、--psychubes 和 --capture-plan")
     elif args.characters or args.psychubes or args.capture_plan or args.material_har:
@@ -89,8 +111,8 @@ def main(argv=None):
         parser.error("--include-materials 仅用于心相档案")
     if args.preview_har and (args.domain != "psychube" or args.review):
         parser.error("--preview-har 仅用于心相档案")
-    if args.media_root and (args.domain != "psychube" or args.review or not args.media_index):
-        parser.error("--media-root 仅用于心相档案，须同时指定 --media-index")
+    if args.media_root and (args.domain not in ("psychube", "material") or args.review or not args.media_index):
+        parser.error("--media-root 仅用于心相或材料档案，须同时指定 --media-index")
     if args.review:
         if args.domain not in REVIEWS or args.ids or args.media_index or args.compare_to or args.incremental_from:
             parser.error("核对模式仅支持 " + "、".join(REVIEWS) + "，不接收档案参数")
@@ -99,6 +121,8 @@ def main(argv=None):
         if args.ids:
             parser.error("指定 --id 时请使用 --domain character 或 --domain psychube")
         jobs = BUILDERS
+    elif args.domain == "material":
+        jobs = {"material": build_materials}
     elif args.domain == "psychube":
         if args.compare_to or args.incremental_from:
             parser.error("批次比对仅支持角色。")

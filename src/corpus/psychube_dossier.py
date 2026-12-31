@@ -83,7 +83,7 @@ def _verify_evidence(snapshot, registry, doc):
             registry.depend(owner, source["file"], title, source)
 
 
-def _save(out, doc, src, registry, media_roots, capture, *, link_materials=False):
+def save_dossier(out, doc, src, registry, media_roots, capture, *, link_materials=False):
     _verify_evidence(src, registry, doc)
     bind_document(doc, src.media_catalog)
     images = list(document_images(doc))
@@ -119,7 +119,7 @@ def _save(out, doc, src, registry, media_roots, capture, *, link_materials=False
            "capture_previews": dict(Counter(i["preview"]["kind"] for i in images if "preview" in i)),
            "previews": previews, "media": dict(Counter(i["media_status"] for i in images))}
     if domain == "materials":
-        uses = next(group["entries"] for group in doc["sections"] if group["key"] == "used_by")
+        uses = next((group["entries"] for group in doc["sections"] if group["key"] == "used_by"), [])
         return {**row, "kind": identity["kind"], "used_by": len({u["data"]["subject"] for u in uses})}
     effects = doc["amplification"]["effects"]
     return {**row, "id": identity["id"], "stars": identity["stars"],
@@ -189,12 +189,12 @@ def build_dossiers(root, out, build_name, build_date, *, selected_ids=None, medi
             "amplification": amp, "recommended_by": roles, "sources": {},
         }
         doc["sections"] = sections(src, doc, registry)
-        docs.append(_save(out, doc, src, registry, media_roots, capture, link_materials=include_materials))
+        docs.append(save_dossier(out, doc, src, registry, media_roots, capture, link_materials=include_materials))
     usage = _material_usage(registry)
     material_docs = []
     if include_materials:
         for doc in material_dossiers(src, registry):
-            material_docs.append(_save(out, doc, src, registry, media_roots, capture))
+            material_docs.append(save_dossier(out, doc, src, registry, media_roots, capture))
     counts = {"documents": len(docs), "materials": len(material_docs),
               "stars": dict(Counter(str(d["stars"]) for d in docs)),
               "preview_links": sum(len(d["previews"]) for d in docs + material_docs),
