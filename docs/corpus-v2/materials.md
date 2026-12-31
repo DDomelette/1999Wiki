@@ -2,7 +2,7 @@
 
 [返回语料规划](README.md) · 2026-12-31 · `codex/corpus-material`
 
-先确定角色、心相和配方共用的材料编号与消耗规则，再用 6 件材料验证档案结构。样本通过后扩到 16 件，最后按核定清单生成全量档案。这里记录当前方案和待验证的问题。实施时根据证据更新。
+本轮已完成材料清单和首批 13 件独立样本。先按样本复核用途、来源和图片，再按类别扩展。这里记录当前方案和待验证的问题。
 
 ## 从哪些数据开始
 
@@ -62,20 +62,47 @@ python -B -X utf8 -m scripts.build_corpus --domain material --review `
 | `Data:Psych/<编号>.json` | 复用心相列表范围及 `isSpRefine`、`isExpEquip` 分类规则。保留 `psych:<编号>`，区分 `amplification_material` 和 `experience_material`。 | 饕餮 `psych:1000`、贪欲 `psych:1001`、掠影 `psych:999`。掠影的图片编号为 1006。 |
 | 造像关联角色 | 造像仍有独立物品编号。按本快照 `模块:Item/Infobox` 的相关角色规则解析，再与角色登记和塑造消耗比对。 | 十四行诗的造像 `item:1/133023` 对应 `character:3023`。斯奈德按 `reference` 保留。 |
 
-本快照对应的六类列表物品有洞悉 58、共鸣 7、塑造 140、狂想 5、心相 4、荒原 3。另计利齿子儿和心相模板的 7 件材料。分类用于检索筛选。实际用途从每一条关系读取，例如祝圣秘银同时涉及洞悉、共鸣和调频。
+本快照对应的六类列表物品有洞悉 58、共鸣 7、塑造 140、狂想 5、心相 4、荒原 3。另计微尘、利齿子儿和心相模板的 7 件材料。分类用于检索筛选。实际用途从每一条关系读取，例如祝圣秘银同时涉及洞悉、共鸣和调频。
+
+## 独立材料样本
+
+数据盘 `reviews/material-samples-001/` 由提交 `598de73` 生成。原定 6 件与清单中 9 件无已登记消耗或增幅引用的材料合并，按实体编号去重后共 13 件。极频偏振和掠影在两组中都有。打开批次的 `README.md` 可按名称查阅成对的 Markdown 和 JSON。
+
+| 清单分组 | 样本 |
+| --- | --- |
+| 无已登记消耗或增幅引用 | 极频偏振、掠影、启寤Ⅰ、启寤Ⅱ、启寤Ⅲ、启寤Ⅳ、柯恩宝贝、柯恩夫人、丰饶的子嗣 |
+| 有已登记消耗或增幅引用 | 低频偏振、祝圣秘银、十四行诗的造像、饕餮 |
+
+分组只计角色和心相批次的 `consumes`、`refine_material`。原文用途、直接配方、作为配方原料的用途和印刻经验分别保留。例如柯恩宝贝在第一组，柯恩夫人配方仍会记录每次需要 20 件柯恩宝贝。
+
+- 13 份落盘 JSON 均可重建同批 Markdown。关系表含 414 条消耗、117 条增幅适用关系，与两批来源逐行一致。另有 10 份配方、22 条跳转来源、1 条匣子来源、12 条匣子内含和 1 条造像关联。
+- 核验 131 处本地预览链接，按内容去重后有 58 份文件。13 件样本均有主图。心相模板的 6 个小图标缺少本地响应，共用的星标有两个同宽版本。12 处未导出预览的引用见 `audit/verification.json` 的 `missing_previews`。
+- 复查时沿用前文的 `$raw`、`$batch`、`$har`、`$check`。需要固定原始样本时使用原命令。更换清单后，`--include-unreferenced` 自动纳入新清单的全部无引用候选。
+
+```powershell
+$capture = "$har/补抓/materials-ce2f1b01-f507-4cfb-b89f-030819725eb6.har"
+$sampleArgs = @('--domain','material','--raw-root',$raw,'--inventory',"$batch/reviews/material-inventory-002",
+    '--characters',"$batch/build-005",'--psychubes',"$batch/build-006",
+    '--media-index',"$batch/../media/locations.jsonl",'--media-root',"dec=$raw/assets",'--media-root','oct=D:/1999Wiki/data/huiji/incremental-20261020/assets',
+    '--material-har',"$check/material-images.har",'--material-har',$capture,'--material-har',"$har/物品列表.har",
+    '--material-har',"$har/物品列表-祝圣秘银.har",'--material-har',"$har/物品列表-掠影.har",
+    '--material-id','item:1/180002','--material-id','item:1/180004','--material-id','item:1/110403',
+    '--material-id','item:1/133023','--material-id','psych:1000','--material-id','psych:999','--include-unreferenced')
+python -B -X utf8 -m scripts.build_corpus @sampleArgs --output-dir "$batch/reviews/material-samples-recheck"
+```
 
 ## 一件材料如何成档
 
-现有[材料样本生成器](../../src/corpus/material_dossier.py)按心相引用反查，只导出被选中心相使用的条目，来源解析只覆盖简单跳转。独立构建改为按候选编号生成，反向用途可为空。保留旧样本入口，两个入口共享材料解析、图片绑定和渲染。
+[心相关联材料](../../src/corpus/material_dossier.py)沿用 `--include-materials`，仅覆盖所选心相引用的材料。[独立构建](../../src/corpus/material_samples.py)可按材料编号或清单分组选取样本。[材料栏目](../../src/corpus/material_sections.py)从原始快照读取字段、按本批清单反查用途，复用已有图片绑定和 Markdown 渲染。
 
-**JSON 是档案原件。** Markdown 由同一份 JSON 通过[角色档案的条目渲染器](../../src/corpus/dossier_markdown.py)生成。下面是拟扩展的栏目，按数据有无组合。构建提示、缺图原因和统计信息只出现在核对记录中。
+**JSON 是档案原件。** Markdown 由同一份 JSON 通过[角色档案的条目渲染器](../../src/corpus/dossier_markdown.py)生成。下面是样本使用的栏目，按数据有无组合。构建提示、缺图原因和统计信息只出现在核对记录中。
 
 | JSON 位置 | 含义与展示 |
 | --- | --- |
-| `schema`、`source_snapshot`、`material` | 在现有 `corpus-v2-material/v2` 上评估兼容性。保留编号、分类、中英文名、原始记录 `raw`、来源引用。变更已有字段语义时升级版本。 |
+| `schema`、`source_snapshot`、`material` | 独立样本使用 `corpus-v2-material/v3`。心相关联材料仍为 v2。保留编号、分类、中英文名、原始记录 `raw`、来源引用。变更已有字段语义时升级版本。 |
 | `sections[].entries[]` | 沿用 `title`、`kind`、`data`、`entries`、`source_refs` 和 `media.images`。物品展示身份、用途、描述。心相模板按来源展示详情、印象、印刻、画廊和双语标题。没有印刻栏目时不填零。 |
-| `acquisition`、`recipes`、`related_characters` | 拟用的栏目键。每条来源、每份配方、每个相关角色各有子条目。内嵌说明在其所属条目下展开。配方输入和货币逐项带编号、数量及证据。 |
-| `used_by` | 按角色、心相和配方分组展开用途。保留主体、阶段、等级、条件、数量和适用范围。反查只显示本批有证据的关系。 |
+| `acquisition`、`recipes`、`recipe_uses`、`related_characters` | 配方与配方用途分别展示。每条来源、每份配方、每个相关角色各有子条目。内嵌说明在其所属条目下展开。配方输入和货币逐项带编号、数量及证据。 |
+| `used_by` | 按主体保留角色或心相的阶段、等级、数量、适用依据和来源行号。没有记录时省略该栏目。配方反查单列在 `recipe_uses`。 |
 | `sources`、`unresolved` | 原始记录及规则可回到源页、修订、内容哈希和字段路径。未确认项保留原值并进入核对报告。 |
 
 ### 来源和配方
@@ -93,7 +120,7 @@ python -B -X utf8 -m scripts.build_corpus --domain material --review `
 | --- | --- | --- |
 | 角色或心相 → 材料，沿用 `consumes` | 章节、阶段路径或升维等级、数量、消耗字段引用和角色范围 | 保留正式与参考之分。角色“满级升级消耗”属于累计值。心相强化按 `growth.levels` 核算，单级与累计只能选一种口径。 |
 | 心相 → 增幅材料，沿用 `refine_material` | 适用条件、`via` 和证据 | 适用件数不能当成消耗数量。经验材料的印刻经验单列。 |
-| 配方 → 原料、货币、产物 | 拟按配方编号分组关联输入和产出，数量属于每次配方 | 区分直接消耗和向下展开的合成需求。多份配方保留选择条件，遇到循环或未确认配方停止该路径的展开。 |
+| 配方 → 原料、货币、产物 | 按配方编号登记 `requires` 和 `produces`，数量属于每次配方 | 区分直接消耗和向下展开的合成需求。多份配方保留选择条件，遇到循环或未确认配方停止该路径的展开。 |
 | 造像 → 角色、材料 → 来源 | 保留关联依据及原始目标。已核实的实体才进入登记表 | 关联角色、匣子内含和商店来源不生成额外消耗。 |
 
 跨批核对时，用主体、关系类型、目标、范围、章节、阶段或配方、原始字段路径和条目位置识别同一事实。相同事实出现不同数量或条件时报告冲突。重复引用同一来源时合并证据。不同角色、阶段、配方或复刻期分别保留。图谱沿用实体编号与证据，切片从 JSON 选取语义字段，反向列表、媒体表、来源修订和 Markdown 不重复入库。
@@ -102,7 +129,7 @@ python -B -X utf8 -m scripts.build_corpus --domain material --review `
 
 - 复用[媒体绑定](../../src/corpus/dossier_media.py)和[预览导出](../../src/corpus/media_preview.py)。主图、标题图标、稀有度、配方原料与货币、匣内物品、相关头像、心相立绘和画廊分别挂在所属条目。按 `ref_id` 区分用途，通过 `media_id` 或 `resource_id` 查内容，实际路径保存在位置表。
 - 原图与缩略图分别校验，预览记录自己的哈希。冲突和缺图保留来源，待核项不自动挑选。Markdown 用批次内相对链接，正文和问答不暴露站外地址或本机路径。
-- [统一构建入口](../../scripts/build_corpus.py)已支持 `--domain material --review`。后续独立材料档案拟按带命名空间的实体编号选择样本。保留心相的 `--include-materials`。独立材料通过回归前保持 `--all` 当前行为。
+- [统一构建入口](../../scripts/build_corpus.py)已支持 `--domain material --review`。独立样本使用 `--domain material --inventory` 搭配 `--material-id` 或 `--include-unreferenced`。保留心相的 `--include-materials`。独立材料通过回归前保持 `--all` 当前行为。
 - 样本写到新目录 `reviews/material-samples-<序号>/`，正式发布另建 `build-<序号>/`。同批包含 `entities/materials/`、`documents/materials/`、`relations/`、`media/`、`audit/`、`README.md` 和 `manifest.json`。保留输入版本和产物哈希，允许在新目录重建并逐项比对。
 
 ## 实施顺序和验收
@@ -110,8 +137,8 @@ python -B -X utf8 -m scripts.build_corpus --domain material --review `
 | 步骤 | 范围 | 通过条件 |
 | --- | --- | --- |
 | 1 · 清单 | 只读枚举、身份校验、差异表 | 能逐项解释 229 个页面、226 个快照匹配项、3 件缺快照造像和 9 件未被引用的材料。记录新增依赖和每一项排除理由。 |
-| 2 · 6 件样本 | 低频偏振、极频偏振、祝圣秘银、十四行诗的造像、饕餮、掠影 | 覆盖两种模板、来源与配方、嵌套匣子、来源与相关角色共存、增幅适用性及印刻。逐件从落盘 JSON 重渲染，Markdown 一致。 |
-| 3 · 扩到 16 件 | 追加微频偏振、高频偏振、利齿子儿、贪欲、迂回的啸鸣、思潮之钥、柯恩夫人、斯奈德的造像、曲娘的造像、灰调蓝的造像 | 覆盖本次九类、跨领域共用货币、连续配方、参考角色及补抓头像。验明正反向关系和媒体归属。 |
+| 2 · 13 件样本 | 低频偏振、极频偏振、祝圣秘银、十四行诗的造像、饕餮、掠影，另纳入其余 7 件无引用候选 | 覆盖两种模板、来源与配方、嵌套匣子、来源与相关角色共存、增幅适用性及印刻。逐件从落盘 JSON 重渲染，Markdown 一致。 |
+| 3 · 扩展样本 | 追加微频偏振、高频偏振、利齿子儿、贪欲、迂回的啸鸣、思潮之钥、斯奈德的造像、曲娘的造像、灰调蓝的造像 | 覆盖本次九类、跨领域共用货币、连续配方、参考角色及补抓头像。验明正反向关系和媒体归属。 |
 | 4 · 分批生成 | 先按类别复核，再按核对后的清单发布 | 全批编号唯一，JSON 与 Markdown 成对。关系目标和引用可回查，缺项有明细。现有角色、心相基线无意外变化。 |
 
 ### 当前快照的回归用例
