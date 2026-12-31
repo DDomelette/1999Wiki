@@ -7,7 +7,8 @@ import pytest
 
 pytest.importorskip("bs4")
 
-from scripts.audit_huiji_material_har import collect_images, finalize, inspect_hars
+from scripts.audit_huiji_material_har import LEVEL_COSTS, collect_images, currency_targets, finalize, inspect_hars
+from src.corpus.core.snapshot import Snapshot
 from src.corpus.har_previews import HarPreviews
 
 
@@ -47,6 +48,38 @@ def test_list_filters_and_real_page_content_win_over_filenames(tmp_path):
     assert pages["银"]["sections"] == ["来源", "配方"]
     assert pages["掠影"]["sections"] == ["印刻 Engrave", "画廊"]
     assert finalize(rows, pages, {})[0]["page"]["id"] == "1#2"
+
+
+def test_currencies_follow_level_and_ascension_costs_and_check_the_detail_id(tmp_path):
+    src = Snapshot(tmp_path, index_data=False)
+    src.cache["data_pages.jsonl", LEVEL_COSTS] = {"1": [{"cosume": "2#5#50|1#7#1"}, {"cosume": "2#5#80"}]}
+    src.cache["data_pages.jsonl", "Data:Item/2/5.json"] = {"id": "2/5", "name": "微尘"}
+    costs = [{"type": 2, "item_id": 42, "name": "升维货币"}, {"type": 1, "item_id": 7, "name": "偏振"}]
+    currencies = currency_targets(src, {"rules": {4: [{"materials": costs}]}})
+    assert currencies == {"微尘": "2#5", "升维货币": "2#42"}
+
+    cards = "".join(f'<div class="character-list-block" data-subtype="-2"><a href="/wiki/{name}">'
+                    f'<span class="item-link-img"><img src="/{name}.png"></span>{name}</a></div>'
+                    for name in ("微尘", "升维货币", "其他货币"))
+    listing = wiki("物品列表", '<div class="tabber-filter-item" data-subtype="11">洞悉材料</div>' + cards)
+    page = wiki("微尘", """
+        <div class="item-infobox"><div class="item-infobox-content">
+          <div class="serif">微尘 编号ID： 2#5</div>
+          <span class="item-infobox-subtitle">来源</span></div></div>""")
+    path = tmp_path / "补录.har"
+    path.write_text(json.dumps({"log": {"entries": [listing, page]}}), encoding="utf-8-sig")
+    rows, pages, _, inputs = inspect_hars(tmp_path, currencies)
+    assert inputs == [{"file": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                       "pages": ["物品列表", "微尘"]}]
+    assert {name: row["id"] for name, row in rows.items()} == currencies
+    assert all(row["category"] == "货币" for row in rows.values())
+    with pytest.raises(ValueError, match="详情页身份有冲突 微尘"):
+        finalize(rows, {"微尘": {**pages["微尘"], "id": "2#3"}}, {})
+    finalize(rows, pages, {})
+    assert rows["微尘"]["page"]["sections"] == ["来源"]
+    assert "page" not in rows["升维货币"]
+    with pytest.raises(ValueError, match="物品列表缺少养成货币 新币"):
+        inspect_hars(tmp_path, {**currencies, "新币": "2#7"})
 
 
 def test_filtered_har_only_keeps_hash_checked_public_bytes(tmp_path):

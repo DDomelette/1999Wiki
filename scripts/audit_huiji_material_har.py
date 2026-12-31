@@ -18,10 +18,40 @@ from bs4 import BeautifulSoup
 from src.corpus.core.manifest import require_empty, write_json
 from src.corpus.core.snapshot import Snapshot, file_title
 from src.corpus.har_previews import _source_path, _valid_image
+from src.corpus.parsers.material import resolve_material
 from src.corpus.parsers.psychube import WIKI_PAGES, review_ascension
 
 
-def list_items(main):
+LEVEL_COSTS = "Data:Character cosume.json"
+
+
+def currency_targets(src, review):
+    """Identify the currency cards by the costs in this snapshot, then check detail IDs."""
+    levels = src.record(LEVEL_COSTS)
+    if not levels:
+        raise ValueError(f"缺少角色升级消耗表 {LEVEL_COSTS}")
+    codes = {code for group in levels.values() for level in group
+             for code in level["cosume"].split("|") if code.startswith("2#")}
+    targets = {}
+
+    def add(item):
+        if not item or not item["name"]:
+            raise ValueError("无法核验养成货币")
+        code = f"{item['type']}#{item['item_id']}"
+        if targets.setdefault(item["name"], code) != code:
+            raise ValueError(f"养成货币同名异号 {item['name']}")
+
+    for code in sorted(codes):
+        add(resolve_material(src, code))
+    for stages in review["rules"].values():
+        for stage in stages:
+            for item in stage["materials"]:
+                if item["type"] == 2:
+                    add(item)
+    return targets
+
+
+def list_items(main, currencies=None):
     """Subtypes come from the site's filter controls, not visibility or the name of a data table."""
     categories = {}
     for f in main.select(".tabber-filter-item[data-subtype]"):
@@ -31,11 +61,13 @@ def list_items(main):
                 categories[key] = label
     if not categories:
         raise ValueError("物品列表缺少材料分类")
+    currencies = currencies or {}
     rows = {}
     for card in main.select(".character-list-block[data-subtype]"):
         category = categories.get(card["data-subtype"])
         label = card.get_text(strip=True)
-        if not category and label != "利齿子儿":
+        currency_id = currencies.get(label) if card["data-subtype"] == "-2" else None
+        if not category and not currency_id:
             continue
         link = card.select_one("a[href]")
         image = card.select_one(".item-link-img img[src]")
@@ -47,6 +79,11 @@ def list_items(main):
         images = [unquote(urlsplit(i["src"]).path.split("/")[-1]) for i in card.select("img[src]")]
         rows[title] = {"name": label, "category": category or "货币", "template": "物品数据",
                        "images": images, "icon": unquote(urlsplit(image["src"]).path.split("/")[-1])}
+        if currency_id:
+            rows[title]["id"] = currency_id
+    missing = [name for name, code in currencies.items() if rows.get(name, {}).get("id") != code]
+    if missing:
+        raise ValueError("物品列表缺少养成货币 " + "、".join(missing))
     return rows
 
 
@@ -71,10 +108,11 @@ def detail(main):
         return {"template": "心相数据", "id": number[1], "sections": sections}
 
 
-def inspect_hars(folder):
+def inspect_hars(folder, currencies=None):
     details, images, inputs, rows = {}, defaultdict(list), [], {}
     for path in sorted([*folder.glob("*.har"), *(folder / "补抓").glob("*.har")]):
-        entries = json.loads(path.read_text(encoding="utf-8-sig"))["log"]["entries"]
+        raw = path.read_bytes()
+        entries = json.loads(raw)["log"]["entries"]
         relative = path.relative_to(folder).as_posix()
         titles = []
         for i, entry in enumerate(entries):
@@ -103,7 +141,7 @@ def inspect_hars(folder):
             if title == "物品列表":
                 if rows:
                     raise ValueError("存在多份物品列表正文，请限定同一次采集")
-                rows = list_items(main)
+                rows = list_items(main, currencies)
             elif summary := detail(main):
                 if title in details and details[title]["id"] != summary["id"]:
                     raise ValueError(f"详情页编号冲突 {title}")
@@ -111,17 +149,14 @@ def inspect_hars(folder):
             else:
                 continue
             titles.append(title)
-        inputs.append({"file": relative, "pages": titles})
+        inputs.append({"file": relative, "sha256": hashlib.sha256(raw).hexdigest(), "pages": titles})
     if not rows:
         raise ValueError("缺少物品列表的 HTML 正文")
     return rows, details, images, inputs
 
 
-def add_snapshot(rows, src):
+def add_snapshot(rows, src, review):
     wiki = "wikitext.jsonl"
-    src.index(wiki, WIKI_PAGES | {"模块:Item/Infobox"})
-    src.record("模块:Item/Infobox", wiki=True)
-    review = review_ascension(src)
     groups = {"experience_material": "心相经验材料", "amplification_material": "心相增幅材料"}
     for record in review["records"]:
         if record["kind"] not in groups:
@@ -210,7 +245,7 @@ def report(plan):
     total = len(rows)
     done = sum("page" in r for r in rows)
     lines = ["# 材料页面采集核对", "",
-             f"物品列表的材料分类、心相升维货币和心相表中的材料共 {total} 页。"
+             f"物品列表的材料分类、角色升级及心相升维货币和心相表中的材料共 {total} 页。"
              f"已核对 {done} 页正文，待补 {total-done} 页。", "",
              "| 分类 | 目标 | 有详情正文 | 有主图原图 | 有快照模板 |", "| --- | ---: | ---: | ---: | ---: |"]
     for group, count in Counter(r["category"] for r in rows).items():
@@ -239,12 +274,16 @@ def main():
     if out.is_relative_to(opts.raw_root.resolve()):
         args.error("请使用快照以外的核对目录")
     require_empty(out)
-    rows, details, images, inputs = inspect_hars(opts.har_dir)
     src = Snapshot(opts.raw_root)
-    modules = add_snapshot(rows, src)
+    src.index("wikitext.jsonl", WIKI_PAGES | {"模块:Item/Infobox"})
+    src.record("模块:Item/Infobox", wiki=True)
+    review = review_ascension(src)
+    rows, details, images, inputs = inspect_hars(opts.har_dir, currency_targets(src, review))
+    modules = add_snapshot(rows, src, review)
     evidence, har = collect_images(rows, src.media_index(), images)
     targets = finalize(rows, details, evidence)
     plan = {"snapshot": opts.raw_root.name, "modules": modules, "inputs": inputs, "targets": targets,
+            "level_costs": {"source": LEVEL_COSTS, "revision": src.sources[LEVEL_COSTS]["revision"]},
             "evidence": evidence}
     out.mkdir(parents=True, exist_ok=True)
     write_json(out / "material-images.har", har)
