@@ -42,9 +42,17 @@ def review_timeline(root, out, args):
     build_review(root, out, args.build_name or out.name, args.date.isoformat())
 
 
+def review_materials(root, out, args):
+    from src.corpus.material_review import build_review
+
+    build_review(root, out, args.build_name or out.name, args.date.isoformat(),
+                 characters=args.characters, psychubes=args.psychubes, capture_plan=args.capture_plan,
+                 image_hars=args.material_har)
+
+
 # Only complete domains participate in --all. Reviews are always opt-in.
 BUILDERS = {"character": build_characters}
-REVIEWS = {"psychube": review_psychubes, "timeline": review_timeline}
+REVIEWS = {"psychube": review_psychubes, "timeline": review_timeline, "material": review_materials}
 
 
 def main(argv=None):
@@ -61,12 +69,22 @@ def main(argv=None):
     parser.add_argument("--media-root", action="append", default=[], metavar="NAME=DIR",
                         help="按位置索引的逻辑根目录生成心相 Markdown 离线图片，可重复")
     parser.add_argument("--preview-har", type=Path, help="用已保存的心相页 HAR 补充离线预览")
+    material = parser.add_argument_group("材料清单核对")
+    material.add_argument("--characters", type=Path, help="同一快照的完整角色批次")
+    material.add_argument("--psychubes", type=Path, help="同一快照的完整心相批次")
+    material.add_argument("--capture-plan", type=Path, help="已核对页面的 capture-plan.json")
+    material.add_argument("--material-har", type=Path, action="append", default=[], help="补核主图的本地 HAR，可重复")
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument("--compare-to", type=Path, help="全量生成后与相同范围的角色档案批次对比")
     baseline.add_argument("--incremental-from", type=Path, help="从同范围的已校验角色批次复用未变的解析结果并对比")
     parser.add_argument("--build-name")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
+    if args.domain == "material" and args.review:
+        if not args.characters or not args.psychubes or not args.capture_plan:
+            parser.error("材料核对需要 --characters、--psychubes 和 --capture-plan")
+    elif args.characters or args.psychubes or args.capture_plan or args.material_har:
+        parser.error("材料清单参数仅用于 --domain material --review")
     if args.include_materials and (args.domain != "psychube" or args.review):
         parser.error("--include-materials 仅用于心相档案")
     if args.preview_har and (args.domain != "psychube" or args.review):

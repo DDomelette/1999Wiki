@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -10,27 +9,9 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.corpus.core.manifest import digest, require_empty, write_json
-from src.corpus.core.registry import DEPENDENCIES, SCHEMA
+from src.corpus.core.batches import load_registry as load
+from src.corpus.core.manifest import require_empty, write_json
 from src.corpus.media_index import read_rows
-
-
-def load(folder, scope):
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf8"))
-    if manifest["scope"] != scope or "selected_ids" in manifest:
-        raise ValueError(f"需要完整的 {scope} 批次 {folder}")
-    for file in ("relations/entities.jsonl", "relations/links.jsonl", DEPENDENCIES):
-        if manifest["artifacts"].get(file) != digest(folder / file):
-            raise ValueError(f"批次文件与清单不一致 {folder / file}")
-    index = json.loads((folder / DEPENDENCIES).read_text(encoding="utf8"))
-    if index["schema"] != SCHEMA:
-        raise ValueError("来源依赖表版本不支持")
-    entities = {}
-    for row in read_rows(folder / "relations/entities.jsonl"):
-        if row["id"] in entities:
-            raise ValueError(f"实体重复 {row['id']}")
-        entities[row["id"]] = row
-    return manifest, entities, index["pages"]
 
 
 def audit(characters, psychubes):
