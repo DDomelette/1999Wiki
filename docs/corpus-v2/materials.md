@@ -13,17 +13,43 @@
 | 页面清单 | 221 个物品模板页和 7 个心相模板页，共 228 个 | 用页面核对栏目、嵌套和图片位置。用原始快照确定可发布的事实。 |
 | 能与快照对应的页面 | 218 件物品和 7 件心相类材料，共 225 件 | 作为首轮候选，保留没有反向用途的条目。 |
 | 仅见于后来页面的造像 | 爱丝琳、诺格青枝、波泽蒂的造像，编号分别为 `1/133161`、`1/133162`、`1/133167` | 在差异清单中保留页面证据。等新快照补齐后再发布，不改旧批次。 |
-| 消耗或增幅引用 | 两批 `relations/links.jsonl` 中 `consumes` 和 `refine_material` 的目标去重后有 217 个，其中 216 个在上述 225 件中 | 另 1 个是微尘 `item:2/5`。快照有数据页，角色有 139 条正式、1 条参考引用。单列补核页面和图片。 |
+| 消耗或增幅引用 | 两批 `relations/links.jsonl` 中 `consumes` 和 `refine_material` 的目标去重后有 217 个，其中 216 个在上述 225 件中 | 另 1 个是微尘 `item:2/5`。快照有数据页，角色有 139 条正式、1 条参考引用。已核实页面模板与主图。 |
 | 未被上述两类关系引用 | 极频偏振、3 件荒原材料、掠影、启寤Ⅰ至Ⅳ，共 9 件 | 仍按原始记录生成。反向用途暂空，保留材料自身的用途描述。 |
 
 **计数范围**　225 件与微尘合并后有 226 个快照内候选。配方、匣子和其他获取途径引出的新对象另列。228 是页面覆盖数，226 是当前候选数。发布数量按本批清单计算，后续快照重新核对。
 
-### 首次构建先做清单
+### 材料清单与差异核对
+
+阶段一已完成。[核对入口](../../src/corpus/material_review.py)在提交 `9ffe218` 生成 `reviews/material-inventory-001/`。目录下的 `README.md` 按材料列出用途和待核项，`audit/material-inventory.json` 保留候选与缺项的逐条证据，`manifest.json` 记录输入及产物哈希。原始档案未修改。
+
+| 核对项目 | 本批结果 |
+| --- | --- |
+| 索引与分类 | 扫描 1,096 个物品编号和 138 个心相表编号。226 个候选覆盖 9 类，另列 3 件缺快照造像，身份冲突 0 件。 |
+| 用途 | 12,279 条正式角色消耗、78 条参考角色消耗、768 条心相升维消耗、160 条增幅适用关系。已按来源批次和行号逐条核对，每行恰好归入一个材料。 |
+| 主图 | 226 份主图均已校验原图哈希并解码。微尘的快照模板修订为 `65712`，主图在 `物品列表.har` 第 915 号响应（从 0 开始）。详情页抓包仍缺。此处只核查主图。 |
+| 清单外依赖 | 残典瓶、初阶秘物匣子、中阶秘物匣子、高阶秘物匣子、圣篇轴、共鸣晶匣共 6 种，对应 40 条引用，单独记录。 |
+
+本轮通过 139 项相关测试和 1 项本地快照增量对照测试。重建角色后，282 个档案及媒体表与 `build-005` 逐字节一致。
+
+复查命令使用新的输出目录。两份 `--material-har` 按传入顺序编号，省略时仍保留资源清单的来源哈希。
+
+```powershell
+$raw = 'D:/1999Wiki/data/huiji/res1999_2026120223'
+$batch = 'D:/1999Wiki/data/processed/corpus-v2/res1999_2026120223'
+$har = 'D:/1999Wiki/temp/网页结构'
+$check = "$har/材料页面核对-002"
+python -B -X utf8 -m scripts.build_corpus --domain material --review `
+  --raw-root $raw --characters "$batch/build-005" --psychubes "$batch/build-006" `
+  --capture-plan "$check/capture-plan.json" --material-har "$check/material-images.har" `
+  --material-har "$har/物品列表.har" --output-dir "$batch/reviews/material-inventory-recheck"
+```
+
+### 清单生成规则
 
 1. 复用[快照读取](../../src/corpus/core/snapshot.py)、[物品解析](../../src/corpus/parsers/material.py)和[心相分类](../../src/corpus/parsers/psychube.py)。从物品列表、心相索引、角色及心相引用分别枚举，记录每个编号从哪里进入候选集。
 2. 交叉核对模板、源表编号、名称、修订、内容哈希及关联角色。页面只用于复核，正式构建无需联网。若用 HAR 核对，记录文件摘要、响应序号和用途，原始请求头与 Cookie 留在采集环节。
 3. 按实体编号合并。相同编号有名称或来源冲突时列出双方证据，暂停该项发布。同名不同编号分别保留。被引用的匣子、关卡或商店先保留已核实的目标与来源，单独决定是否成档。
-4. 输出拟定的 `audit/material-inventory.json` 与可读核对表。逐项列出收录依据、快照状态、页面状态、用途覆盖、图片缺口及处理结论。每个候选都能解释为何收录、待核或排除。
+4. 输出 `audit/material-inventory.json` 与可读核对表。`records[].status` 区分候选、缺快照、冲突。每条 `usage` 的 `build` 和 `link_lines` 可回查对应批次的 `relations/links.jsonl`，行号从 1 开始。`external_dependencies` 单列清单外依赖。
 
 ## 身份和分类
 
@@ -75,7 +101,7 @@
 
 - 复用[媒体绑定](../../src/corpus/dossier_media.py)和[预览导出](../../src/corpus/media_preview.py)。主图、标题图标、稀有度、配方原料与货币、匣内物品、相关头像、心相立绘和画廊分别挂在所属条目。按 `ref_id` 区分用途，通过 `media_id` 或 `resource_id` 查内容，实际路径保存在位置表。
 - 原图与缩略图分别校验，预览记录自己的哈希。冲突和缺图保留来源，待核项不自动挑选。Markdown 用批次内相对链接，正文和问答不暴露站外地址或本机路径。
-- 复用[统一构建入口](../../scripts/build_corpus.py)。拟新增 `--domain material`，按带命名空间的实体编号选择样本。保留心相的 `--include-materials`。独立材料通过回归前保持 `--all` 当前行为。
+- [统一构建入口](../../scripts/build_corpus.py)已支持 `--domain material --review`。后续独立材料档案拟按带命名空间的实体编号选择样本。保留心相的 `--include-materials`。独立材料通过回归前保持 `--all` 当前行为。
 - 样本写到新目录 `reviews/material-samples-<序号>/`，正式发布另建 `build-<序号>/`。同批包含 `entities/materials/`、`documents/materials/`、`relations/`、`media/`、`audit/`、`README.md` 和 `manifest.json`。保留输入版本和产物哈希，允许在新目录重建并逐项比对。
 
 ## 实施顺序和验收
